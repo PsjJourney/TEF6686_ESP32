@@ -50,6 +50,23 @@ input[type=range]{width:100%;accent-color:#58a6ff;min-height:24px;padding:0}
 .kv{display:flex;justify-content:space-between;font-size:12px;padding:3px 0;border-bottom:1px solid #21262d}
 .kv:last-child{border:none}
 .kv b{color:#79c0ff;font-weight:600}
+#scanCanvas{display:block;width:100%;height:180px;background:#0d1117;border:1px solid #30363d;border-radius:8px;touch-action:none;cursor:pointer}
+@media (orientation:landscape) and (min-width:640px){
+  .head{padding:4px 10px 3px}
+  .hin{max-width:none}
+  .freq{font-size:24px}
+  .meta{margin:2px 0}
+  .bar{margin:2px 0;height:4px}
+  .rds{min-height:14px;font-size:11px}
+  main{padding:100px 10px 52px;max-width:none}
+  .nav{padding:3px 4px calc(3px + env(safe-area-inset-bottom))}
+  .nav>*{min-height:34px;padding:5px 2px;font-size:11px}
+  #scan.active{display:grid;grid-template-columns:minmax(250px,320px) 1fr;gap:9px;align-items:start}
+  #scan>.card{margin-bottom:0;padding:8px}
+  #scan h1{margin-bottom:5px}
+  #scan .sub{margin:2px 0 0}
+  #scanCanvas{height:min(calc(100vh - 205px),460px);min-height:150px}
+}
 </style></head><body>
 <div class="head"><div class="hin">
   <div class="freq"><span id="fval">----</span><span class="unit" id="funit">MHz</span></div>
@@ -101,6 +118,37 @@ input[type=range]{width:100%;accent-color:#58a6ff;min-height:24px;padding:0}
     <div class="sub" id="tqual"></div>
     <div class="sub" id="trt"></div>
     <div class="sub" id="tnowStn"></div>
+  </div>
+</section>
+
+<!-- ============ 快速扫频（XDR-GTK 风格） ============ -->
+<section class="page" id="scan">
+  <div class="card">
+    <h1>快速扫频 · 实时频谱</h1>
+    <div class="row">
+      <button class="sm" onclick="scanPreset(87500,108000,100,0)">FM 全段</button>
+      <button class="sm" onclick="scanPreset(87500,108000,50,0)">FM 精细</button>
+      <button class="sm" onclick="scanPreset(530,1710,5,1)">MW</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <button class="sm" onclick="scanPreset(5900,18000,20,1)">SW 5.9–18</button>
+      <button class="sm" onclick="scanPreset(3000,30000,50,1)">SW 3–30</button>
+    </div>
+    <label>起始 / 结束 / 步进（单位 kHz；FM 87.5 MHz = 87500）</label>
+    <div class="row">
+      <input id="scanStart" type="number" inputmode="numeric" value="87500">
+      <input id="scanEnd" type="number" inputmode="numeric" value="108000">
+      <input id="scanStep" type="number" inputmode="numeric" value="100">
+    </div>
+    <div class="row" style="margin-top:6px">
+      <button id="btnScanGo" onclick="scanToggle()">开始扫频</button>
+    </div>
+    <div class="sub" id="scanProg">点击柱子可直接调谐到该频点</div>
+  </div>
+  <div class="card">
+    <h1>频谱图</h1>
+    <canvas id="scanCanvas" width="440" height="180" onclick="scanPick(event)" ontouchstart="scanPick(event)"></canvas>
+    <div class="sub" id="scanAxis">87.5 — 108.0 MHz · dBµV</div>
   </div>
 </section>
 
@@ -368,6 +416,7 @@ input[type=range]{width:100%;accent-color:#58a6ff;min-height:24px;padding:0}
 
 <nav class="nav" id="nav">
   <button class="active" data-page="tune" onclick="showPage('tune')">调谐</button>
+  <button data-page="scan" onclick="showPage('scan')">扫频</button>
   <button data-page="stn" onclick="showPage('stn')">台表</button>
   <button data-page="ssb" onclick="showPage('ssb')">SSB</button>
   <button data-page="audio" onclick="showPage('audio')">音频</button>
@@ -385,6 +434,7 @@ var fmSteps=[10,50,100,200,1000],amSteps=[1,9,10,100],ssbSteps=[100,1000,10000,1
 var DEMODS=[[0,'AM'],[6,'SAM'],[1,'USB'],[2,'LSB'],[3,'NFM'],[4,'CW'],[5,'RTTY'],[8,'PSK'],[7,'WFM']];
 var DEMOD_LABEL=['AM','USB','LSB','NFM','CW','RTTY','SAM','WFM','PSK'];
 var stnData=null;
+var scanData={active:false,done:0,total:0,am:false,start:87500,end:108000,step:100,points:[]};
 var BW_OPTS=[[0,'自动'],[56000,'56 kHz'],[64000,'64 kHz'],[72000,'72 kHz'],[84000,'84 kHz'],[97000,'97 kHz'],[114000,'114 kHz'],[133000,'133 kHz'],[151000,'151 kHz'],[168000,'168 kHz'],[184000,'184 kHz'],[200000,'200 kHz'],[217000,'217 kHz'],[236000,'236 kHz'],[254000,'254 kHz'],[287000,'287 kHz'],[311000,'311 kHz'],[48000,'48 kHz'],[42000,'42 kHz'],[36000,'36 kHz'],[32000,'32 kHz'],[28000,'28 kHz']];
 const $=function(id){return document.getElementById(id)};
 function cmd(c){return fetch('/api/cmd',{method:'POST',body:new URLSearchParams({cmd:c})}).then(function(){setTimeout(poll,180)}).catch(function(){})}
@@ -399,6 +449,80 @@ function showPage(p){
   window.scrollTo(0,0);
   if(p==='mem')loadPresets();
   if(p==='stn')renderStations();
+  if(p==='scan'){drawScan();if(scanData.active)scanPoll()}
+}
+function scanPreset(s,e,t,am){
+  $('scanStart').value=s;$('scanEnd').value=e;$('scanStep').value=t;
+  scanData={active:false,done:0,total:0,am:!!am,start:s,end:e,step:t,points:[]};
+  drawScan();
+}
+function scanToggle(){scanData.active?scanStop():scanStart()}
+function scanStart(){
+  var s=parseInt($('scanStart').value,10),e=parseInt($('scanEnd').value,10),t=parseInt($('scanStep').value,10);
+  if(!(s>0&&e>s&&t>0)){alert('请检查起始 / 结束 / 步进');return}
+  var am=s<40000;
+  fetch('/api/scan',{method:'POST',body:new URLSearchParams({start:s,end:e,step:t,am:am?'1':'0'})})
+    .then(function(r){if(!r.ok)throw 0;scanData={active:true,done:0,total:Math.floor((e-s)/t)+1,am:am,start:s,end:e,step:t,points:[]};drawScan();setTimeout(scanPoll,120)})
+    .catch(function(){$('scanProg').textContent='扫频启动失败（范围过大或机器忙）'});
+}
+function scanStop(){
+  fetch('/api/scan',{method:'POST',body:'stop=1'}).then(function(){setTimeout(scanPoll,120)}).catch(function(){});
+}
+function scanPoll(){
+  fetch('/api/scan').then(function(r){return r.json()}).then(function(d){
+    scanData=d;drawScan();
+    if(d.active)setTimeout(scanPoll,250);
+  }).catch(function(){});
+}
+function scanPick(ev){
+  var d=scanData,p=d.points||[];if(!p.length)return;
+  if(ev.preventDefault)ev.preventDefault();
+  var c=$('scanCanvas'),r=c.getBoundingClientRect();
+  var x=(ev.touches?ev.touches[0].clientX:ev.clientX)-r.left;
+  var idx=Math.floor(x/r.width*(d.total||p.length));
+  if(idx<0)idx=0;if(idx>=p.length)idx=p.length-1;
+  cmd('T'+p[idx][0]);
+}
+function fitScanCanvas(){
+  var c=$('scanCanvas');if(!c)return 1;
+  var r=c.getBoundingClientRect();if(r.width<1||r.height<1)return 1;
+  var dpr=Math.min(window.devicePixelRatio||1,2);
+  var pw=Math.round(r.width*dpr),ph=Math.round(r.height*dpr);
+  if(c.width!==pw||c.height!==ph){c.width=pw;c.height=ph}
+  return dpr;
+}
+function drawScan(){
+  var c=$('scanCanvas');if(!c)return;
+  var dpr=fitScanCanvas(),ctx=c.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  var w=c.width/dpr,h=c.height/dpr,d=scanData,p=d.points||[];
+  ctx.fillStyle='#0d1117';ctx.fillRect(0,0,w,h);
+  var lo=0,hi=60,mn=999,mx=-999;
+  for(var i=0;i<p.length;i++){var lv=p[i][1]/10;if(lv<mn)mn=lv;if(lv>mx)mx=lv}
+  if(p.length){lo=Math.max(0,Math.floor((mn-6)/10)*10);hi=Math.max(50,Math.ceil((mx+6)/10)*10)}
+  ctx.strokeStyle='#21262d';ctx.lineWidth=1;
+  for(var g=1;g<4;g++){var gy=Math.round(h*g/4)+.5;ctx.beginPath();ctx.moveTo(0,gy);ctx.lineTo(w,gy);ctx.stroke()}
+  var total=Math.max(1,d.total||p.length||1),barW=w/total;
+  for(var j=0;j<p.length;j++){
+    var v=p[j][1]/10,bh=Math.max(1,(v-lo)/(hi-lo)*(h-24));
+    ctx.fillStyle=v>=35?'#58a6ff':(v>=22?'#2ea043':'#30363d');
+    ctx.fillRect(j*barW,h-bh,Math.max(1,barW-0.4),bh);
+  }
+  if(d.total){
+    var cur=(st.freq_khz-d.start)/d.step;
+    if(cur>=0&&cur<d.total){var cx=cur*barW+barW/2;ctx.strokeStyle='#f0883e';ctx.beginPath();ctx.moveTo(cx,0);ctx.lineTo(cx,h);ctx.stroke()}
+  }
+  var fmt=function(k){return d.am?String(k):(k/1000).toFixed(1)};
+  ctx.fillStyle='#8b949e';ctx.font='11px sans-serif';
+  ctx.fillText(fmt(d.start),4,12);
+  var mid=Math.round((d.start+d.end)/2/d.step)*d.step;
+  ctx.textAlign='center';ctx.fillText(fmt(mid),w/2,12);
+  ctx.textAlign='right';ctx.fillText(fmt(d.end),w-4,12);
+  ctx.textAlign='left';
+  $('scanAxis').textContent=fmt(d.start)+' – '+fmt(d.end)+' '+(d.am?'kHz':'MHz')+' · '+lo+'~'+hi+' dBµV';
+  $('scanProg').textContent=d.active?('扫频中 '+d.done+' / '+d.total+' 点（'+(d.total?Math.round(d.done/d.total*100):0)+'%）'):
+    (d.done?('完成 '+d.done+' 点 · 点击柱子调谐'):'点击柱子可直接调谐到该频点');
+  $('btnScanGo').textContent=d.active?'停止扫频':'开始扫频';
 }
 function stnFreq(f10){return (f10/10).toFixed(1)}
 function stnEsc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
@@ -656,6 +780,8 @@ async function poll(){
   var hb=[0],hl=['关'];for(var k=20;k<=60;k+=5){hb.push(k);hl.push(k+' dBµV')}
   fillSelect('hco',hb,hl);
   var sel=$('bwSel');BW_OPTS.forEach(function(o){var op=document.createElement('option');op.value=o[0];op.textContent=o[1];sel.appendChild(op)});
+  window.addEventListener('orientationchange',function(){setTimeout(function(){if(currentPage==='scan')drawScan()},250)});
+  window.addEventListener('resize',function(){if(currentPage==='scan')drawScan()});
   var hash=(location.hash||'#tune').slice(1);showPage(hash);
   poll();fetch('/api/presets').then(function(r){return r.json()}).then(function(l){presetList=l}).catch(function(){});
   fetch('/api/stations').then(function(r){return r.json()}).then(function(d){

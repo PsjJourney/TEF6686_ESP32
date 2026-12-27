@@ -4,6 +4,7 @@
 #include "theme_editor.h"
 #include "rds.h"
 #include "webremote.h"
+#include "webscan.h"
 #include <EEPROM.h>
 #include <ESPmDNS.h>
 #include <lwip/sockets.h>
@@ -1364,6 +1365,10 @@ bool WebRemoteCommand(const String &cmd) {
     for (unsigned int i = 1; i < cmd.length(); i++)
       if (!isdigit((unsigned char)cmd.charAt(i))) return false;
   }
+  // Tuning or band change from the web page ends an active spectral sweep first,
+  // so the sweep cannot immediately override the user's choice.
+  if (WebScanActive() && (first == 'T' || cmd.startsWith("~TUNE") || cmd.startsWith("~BAND")))
+    WebScanStop();
   _webPendingCmd = cmd;
   return true;
 }
@@ -1390,6 +1395,7 @@ static void wifiStartServices() {
     webserver.on("/api/presets", HTTP_GET, handleRemotePresets);
     webserver.on("/api/stations", HTTP_GET, handleRemoteStations);
     webserver.on("/api/cmd", HTTP_POST, handleRemoteCmd);
+    webserver.on("/api/scan", HTTP_ANY, handleRemoteScan);
     _wifiHandlersSet = true;
   }
   webserver.begin();

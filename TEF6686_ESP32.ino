@@ -39,6 +39,7 @@ using fs::FS;
 #include "src/spectrum.h"
 #include "src/slideshow.h"
 #include "src/theme_editor.h"
+#include "src/webscan.h"
 
 #include "src/pins.h"
 
@@ -1224,6 +1225,7 @@ void loop() {
 #endif
 
   Communication();
+  WebScanLoop();
   RDSSpyCheck();
 
 #ifdef ATTAKY
