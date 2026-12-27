@@ -1227,7 +1227,7 @@ void loop() {
   wifiPoll();
   AudioLoop();
   if (SpectrumLoop()) return;                                                                   // Sweep in progress or input taken by the spectrum view
-  if (!spectrumvisible && !seek && !scandxmode) {                                               // As often as when every pass still drew and asked everything: the processor sleeps in between
+  if (!seek && !scandxmode) {                                               // As often as when every pass still drew and asked everything: the processor sleeps in between
     static unsigned long passed = 0;
     const unsigned long pass = 10, took = millis() - passed;
     if (took < pass) delay(pass - took);
@@ -3296,17 +3296,17 @@ void ShowSignalLevel() {
   SAvg4 = (((SAvg4 * 9) + 5) / 10) + WAM;
   SAvg5 = (((SAvg5 * 9) + 5) / 10) + USN;
 
-  float sval = 0;
-  int16_t smeter = 0;
-
-  if (SStatus > 0) {
+  static int16_t meterLevel = 0, smeter = 0;
+  if (SStatus != meterLevel) smeter = 0;
+  if (SStatus != meterLevel && SStatus > 0) {
     if (SStatus < 1000) {
-      sval = 51 * ((pow(10, (((float)SStatus) / 1000))) - 1);
-      smeter = int16_t(sval);
+      smeter = int16_t(float(51 * ((pow(10, (((float)SStatus) / 1000))) - 1)));
     } else {
       smeter = 511;
     }
   }
+
+  meterLevel = SStatus;
 
   SStatus = SAvg / 10;
   CN = SAvg2 / 10;

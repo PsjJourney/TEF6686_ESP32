@@ -98,21 +98,81 @@ static void IRAM_ATTR __attribute__((optimize("O2"))) Unpack(const Font *font, u
   }
 }
 
-void UnpackGlyph(TFT_eSPI &target, uint16_t code) {
-  uint16_t index = 0;
-  if (!target.fontLoaded || target.gFont.gArray != pixels || !target.getUnicodeIndex(code, &index)) return;
+// Where a character stands in the font. Most fonts are in order; the library reads the whole list up to it, out of the flash
+static bool FindGlyph(const TFT_eSPI &target, uint16_t code, uint16_t &index) {
+  int from = 0, to = target.gFont.gCount;
+  while (from < to) {
+    const int middle = (from + to) / 2;
+    if (target.gUnicode[middle] < code) from = middle + 1; else to = middle;
+  }
+  if (from < target.gFont.gCount && target.gUnicode[from] == code) {
+    index = from;
+    return true;
+  }
+  for (index = 0; index < target.gFont.gCount; index++) if (target.gUnicode[index] == code) return true;    // The Chinese ones are not
+  return false;
+}
+
+static void UnpackGlyph(const TFT_eSPI &target, uint16_t index) {
+  if (target.gFont.gArray != pixels) return;
   const Font *font = (const Font *) ((uint32_t) target.gUnicode - 4 * target.gFont.gCount - offsetof(Font, places));
   if (font != lastFont || index != lastIndex) Unpack(font, index);
   lastFont = font;
   lastIndex = index;
 }
 
+// As the library does it, but what stands side by side in a row goes to the display as one: there every pixel of an edge went with an address of its own
+void TFTPanel::drawGlyph(uint16_t code) {
+  uint16_t i = 0;
+  if (code < 0x21 || !fontLoaded || !FindGlyph(*this, code, i)) {
+    TFT_eSPI::drawGlyph(code);
+    return;
+  }
+  UnpackGlyph(*this, i);
+  if (_fillbg) {
+    TFT_eSPI::drawGlyph(code);
+    return;
+  }
+  const int w = gWidth[i], h = gHeight[i];
+  if (textwrapX && cursor_x + w + gdX[i] > width()) {
+    cursor_y += gFont.yAdvance;
+    cursor_x = 0;
+  }
+  if (textwrapY && cursor_y + gFont.yAdvance >= height()) cursor_y = 0;
+  if (cursor_x == 0) cursor_x -= gdX[i];
+  const int left = cursor_x + gdX[i] + _xDatum, top = cursor_y + gFont.maxAscent - gdY[i] + _yDatum;
+  const int from = max<int>(0, _vpX - left), to = min<int>(w, _vpW - left);
+  if (!_vpOoB && from < to) {
+    const uint8_t *p = gFont.gArray + gBitmap[i];
+    const uint16_t full = __builtin_bswap16(textcolor);
+    uint16_t line[to];
+    const bool swap = _swapBytes;
+    _swapBytes = false;
+    startWrite();
+    for (int y = top; y < top + h; y++, p += w) {
+      if (y < _vpY || y >= _vpH) continue;
+      for (int x = from; x < to; x++) {
+        const int start = x;
+        for (; x < to && p[x]; x++) line[x] = p[x] == 255 ? full : __builtin_bswap16(alphaBlend(p[x], textcolor, textbgcolor));
+        if (x == start) continue;
+        setWindow(left + start, y, left + x - 1, y);
+        pushPixels(line + start, x - start);
+      }
+    }
+    endWrite();
+    _swapBytes = swap;
+  }
+  cursor_x += gxAdvance[i];
+  bg_cursor_x = last_cursor_x = cursor_x;
+}
+
 // A character outside of the sprite, or of the part that can be drawn on, only takes its room
 void FontSprite::drawGlyph(uint16_t code) {
   uint16_t i = 0;
+  const bool found = fontLoaded && code > 0x20 && FindGlyph(*this, code, i);
   if (_created && fontLoaded && !_fillbg && !textwrapY) {
     if (cursor_y >= height()) return;                                                           // Went on to a second line, that is not there
-    if (code > 0x20 && (cursor_x != 0 || _vpX > 0) && getUnicodeIndex(code, &i) && !(textwrapX && cursor_x + gWidth[i] + gdX[i] > width())
+    if (found && (cursor_x != 0 || _vpX > 0) && !(textwrapX && cursor_x + gWidth[i] + gdX[i] > width())
         && (cursor_x + gdX[i] + gWidth[i] <= _vpX || cursor_x + gdX[i] >= _vpW)) {
       cursor_x += gxAdvance[i];
       bg_cursor_x = last_cursor_x = cursor_x;
@@ -120,8 +180,26 @@ void FontSprite::drawGlyph(uint16_t code) {
     }
   }
   if (code > 0x20 && cursor_x == 0) nudged = true;
-  UnpackGlyph(*this, code);
+  if (!found) {
+    TFT_eSprite::drawGlyph(code);
+    return;
+  }
+  UnpackGlyph(*this, i);
+  const uint16_t count = gFont.gCount;                                                          // For the library the font starts at this one, so it does not go through the list
+  auto shift = [&](int n) {
+    gUnicode += n;
+    gHeight += n;
+    gWidth += n;
+    gxAdvance += n;
+    gdY += n;
+    gdX += n;
+    gBitmap += n;
+  };
+  shift(i);
+  gFont.gCount = 1;
   TFT_eSprite::drawGlyph(code);
+  shift(-i);
+  gFont.gCount = count;
 }
 
 uint32_t __attribute__((optimize("O2"))) FontSprite::sum() const {

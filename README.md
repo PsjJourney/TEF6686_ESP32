@@ -1,22 +1,44 @@
 # TEF6686_ESP32 SuperOmega
 Modified version of [PE5PVB/TEF6686_ESP32](https://github.com/PE5PVB/TEF6686_ESP32) v3.0.0, since December 2026. Made for and tested on the DeepElec DP-666 (TEF6686 V102), without any change to the hardware.
 
-What it adds:
-- The sound of the radio over **Wi-Fi** (HTTP and RTSP), **USB** or **Bluetooth** (A2DP), one at a time: Menu > Audio. On all bands and in all modes, VHF included.
-- Bluetooth: choose the speaker or the headphones in the list of the menu, forget it there too. The volume of the radio goes with it.
-- FM sound in stereo with 8 or 9 bits per difference, whichever the link has the time for. AM, SSB and NFM in 16 bits.
-- `tools/dp666.py` (backup, build checks, installation over the cable) and `tools/dp666_usb.py` (listen over USB).
+### What it adds to the original
+- **Sound without cables or soldering**, one way at a time (Menu > Audio): Wi-Fi (web page, WAV and RTSP in real time), USB, or Bluetooth to a speaker or headphones. On all bands and in all modes: FM, OIRT stereo, LW, MW, SW, VHF, SAM, SSB, NFM, CW, RTTY, PSK.
+- 48 kHz. FM in stereo with 8 or 9 bits per difference, whichever the link has the time for; AM, SSB and NFM in 16 bits, mono.
+- RDS, XDR-GTK, the web page, the MPX view and the spectrum go on while it plays.
+- Bluetooth: choose the device in the menu, forget it there, reconnects by itself, never connects to anything else. Volume: press the tuning knob and turn it, or the menu. The speaker of the radio is silent meanwhile.
+- **Update over the USB cable without the BOOT button** (`tools/dp666.py maj`), about 40 seconds: every block is checked, the settings stay. Also a full backup and restore of the radio, and a check of the build before it is installed.
+- `tools/dp666_usb.py`: sound, RDS and XDR-GTK together over one USB cable.
+- Safer: refuses Bluetooth pairing that was not asked for, drops overlong XDR-GTK commands, keeps going when memory runs low or browsers vanish, restarts by itself when it hangs for 90 seconds and remembers why.
+- Fixed from the original: a UDP packet of more than 255 bytes stopped the reception of UDP until a restart; a slow or vanished browser held up the radio.
 
-Lighter, with the same functions and the same picture on every screen (branch `perf`), measured in an emulator on an FM station with running RDS text:
-
-| | v3.0.0 with sound | `perf` |
+### Compared with the original v3.0.0
+| | Original | SuperOmega |
 |---|---|---|
-| Storage used | 3 605 705 bytes (93 %) | 2 790 057 bytes (72 %) |
-| Commands to the tuner | 604 a second | 204 a second |
-| Data to the display | 628 kB/s | about 300 kB/s |
+| Storage used | 3 761 308 bytes (97.3 %) | **2 790 837 bytes (72.2 %)**, sound included |
+| Static memory | 84 100 bytes | 93 244 bytes (sound included) |
+| Free memory while running, emulator | 93.3 kB | **115 kB** |
+| Commands to the tuner, emulator | 604 a second | **204 a second** |
+| Data to the display, emulator | 645 kB/s | **177 kB/s** |
 
+On a DP-666, load of the main core. "Before" is the first version of this fork with the sound off: its display code and main loop are those of the original, which has no counters to read.
+
+| | Before | Now |
+|---|---|---|
+| FM with RDS | 76 % | **55 %** |
+| RDS page | 84 % | **45 %** |
+| RDS page, all four texts moving | 90 %, texts at 10 pixels/s | **74 %, texts at 18 pixels/s** |
+| FM without RDS | 55 % | **41 %** |
+| Short wave AM | 53 % | **31 %** |
+| SSB | 51 % | **28 %** |
+| Spectrum | 68 % | **50 %** |
+| MPX view | 75 %, 12.5 pictures/s | 74 %, **15.7 pictures/s** |
+| Free memory with Bluetooth on | 36 kB | **50 kB** |
+
+Same pictures on every screen, compared pixel by pixel in the emulator. The running texts keep the speed they had.
+
+### For developers
 - `tools/pack_fonts.py`, `pack_pictures.py`, `pack_stations.py` and `pack_language.py` make the packed tables. Change the texts in `src/language.h`, then run `pack_language.py`.
-- `tools/emu/`: runs the firmware in Espressif's QEMU with a tuner made in software (`pio run -e emu`, `run.py`), and compares every screen of two versions (`tour.py`).
+- `tools/emu/`: runs the firmware in Espressif's QEMU with a tuner made in software (`pio run -e emu`, `run.py`), and compares every screen of two versions (`tour.py`). Set `EMU_FLAGS=-DEMU_SCREEN` for every build, also `esp32`: PlatformIO throws the other builds away when it changes.
 - The `attaky` build does not compile in this fork: the sound is written for the ESP32 only.
 
 Make a backup of the radio before the first installation. Same license as the original: GNU GPL v3.

@@ -33,11 +33,14 @@ def same(x, texts):
 
 tours = {f"menu{i}": menu(i) for i in range(11)}
 tours["main"] = [("", 0.5, True), (f"@{BAND} 1300", 2, True), (f"@{MODE} 60", 1, True), (f"@{BW} 60", 1, True), ("@r -1", 0.4, True), (f"@{BW} 60", 1, True), (f"@{MODE} 60", 1, True), ("@r -1", 1, True),
-                 (f"@{BAND} 60", 1.5, True), (f"@{BAND} 60", 1.5, True), (f"@{BAND} 60", 1.5, True), (f"@{BAND} 60", 1.5, True), (f"@{KNOB} 60", 1, True), (f"@{BW} 1300", 2, True), (f"@{MODE} 60", 1, True)]
+                 (f"@{BAND} 60", 1.5, True), (f"@{BAND} 60", 1.5, True), (f"@{BAND} 60", 1.5, True), (f"@{BAND} 60", 1.5, True), (f"@{KNOB} 60", 1, True), (f"@{BW} 1300", 2, True), (f"@{MODE} 60", 1, True), ("", 2, True), ("", 4, True)]
 tours["text"] = [("", 16, False)] + [("", 0.7, True)] * 24                                      # All of the RDS is there
 tours["advanced"] = [("", 16, False), (f"@{BAND} 1300", 4, True)] + [("", 0.7, True)] * 24
 tours["back"] = [(f"@{MODE} 1150", 1.7, True), (f"@{MODE} 60", 20, True), (f"@{BAND} 1300", 20, True), (f"@{BAND} 60", 3, True), (f"@{BAND} 1300", 20, True)]
 tours["lost"] = [("", 14, False), (f"@{BAND} 1300", 4, True), ("T100000", 6, True), ("T106000", 16, True), (f"@{MODE} 60", 3, True), (f"@{BW} 60", 6, True), ("T100000", 5, True), ("T106000", 8, True), (f"@{BW} 60", 3, True)]
+tours["bwlong"] = [("", 3, True), (f"@{BAND} 60", 1.5, True), (f"@{BW} 1300", 2, True), (f"@{MODE} 60", 1, True), ("", 2, True), ("", 3, True)]
+tours["bwlong2"] = [("", 3, True)] + [(f"@{BAND} 60", 1.5, True)] * 4 + [(f"@{KNOB} 60", 1, True), (f"@{BW} 1300", 2, True), (f"@{MODE} 60", 1, True), ("", 2, True), ("", 3, True)]
+tours["leave"] = [("", 8, True), (f"@{MODE} 1150", 1.7, True), ("@r -1", 0.25, False), ("@r -1", 0.25, False), (f"@{KNOB} 60", 0.8, True), (f"@{MODE} 60", 0.7, True), (f"@{MODE} 60", 0.3, True)] + [("", 0.3, True)] * 12 + [("", 3, True)] * 3
 names = sys.argv[3:] or list(tours)
 runs = []
 for name in names:

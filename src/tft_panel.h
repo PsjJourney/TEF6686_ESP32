@@ -12,7 +12,6 @@ struct PackedPicture {
 // Fonts that stay in the flash, see tft_panel.cpp
 void LoadSharedFont(TFT_eSPI &target, const uint8_t *font);
 void UnloadSharedFont(TFT_eSPI &target);
-void UnpackGlyph(TFT_eSPI &target, uint16_t code);
 uint32_t FontCheck(const uint8_t *font);                              // crc32 of all the pixels, as tools/pack_fonts.py prints it
 
 // The sprites of the main screen take their memory from one block that is reserved first thing at the start, where
@@ -50,7 +49,7 @@ class TFTPanel : public TFT_eSPI {
     using TFT_eSPI::TFT_eSPI;
     void loadFont(const uint8_t *font) { LoadSharedFont(*this, font); }
     void unloadFont() { UnloadSharedFont(*this); }
-    void drawGlyph(uint16_t code) override { UnpackGlyph(*this, code); TFT_eSPI::drawGlyph(code); }
+    void drawGlyph(uint16_t code) override;
     using TFT_eSPI::pushImage;
     uint32_t pages = 0;                                                                         // Counts how often all of the display was drawn over: what is only drawn when it changes has to come again
     void fillScreen(uint32_t color) { pages++; TFT_eSPI::fillScreen(color); }

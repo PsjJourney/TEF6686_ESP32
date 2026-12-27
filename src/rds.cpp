@@ -32,6 +32,16 @@ static uint32_t TextKey(const String &text, uint32_t more) {
   return key * 31 + RDSstatus;
 }
 
+// The running texts go one pixel at a time, as fast as they went when every pass of the loop drew the whole screen and took this long (measured
+// on a DP-666). The time that a pass comes too late is taken off the next step, so the speed does not depend on the loop
+static const byte STEP_MAIN = 33, STEP_ADVANCED = 55, STEP_AF = 33;
+static bool StepDue(unsigned long &timer, unsigned long step) {
+  const unsigned long now = millis(), waited = now - timer;
+  if (waited < step) return false;
+  timer = waited < 2 * step ? timer + step : now;
+  return true;
+}
+
 static bool RunOn(Runner &r, FontSprite &sprite, uint32_t key, int x, int visible) {
   const int n = r.x - x;
   r.n = key == r.key && n > 0 && n <= 10 ? n : 0;
@@ -163,7 +173,7 @@ void ShowAdvancedRDS() {
       RDSSprite.pushSprite(35, 197);
     }
   } else {
-    if (millis() - afticker >= 5) {
+    if (StepDue(afticker, STEP_ADVANCED)) {
       if (xPos2 < -afstringWidth) xPos2 = 0;
       if (xPos2 == 0) {
         if (millis() - aftickerhold >= 2000) {
@@ -182,7 +192,6 @@ void ShowAdvancedRDS() {
         RunPush(afstringRun, RDSSprite, 35, 197, 165);
       }
       if (xPos2 != 0) afstringShown = 0;
-      afticker = millis();
     }
   }
 
@@ -215,7 +224,7 @@ void ShowAdvancedRDS() {
       RDSSprite.pushSprite(35, 172);
     }
   } else {
-    if (millis() - eonticker >= 5) {
+    if (StepDue(eonticker, STEP_ADVANCED)) {
       if (xPos3 < -eonstringWidth) xPos3 = 0;
       if (xPos3 == 0) {
         if (millis() - eontickerhold >= 2000) {
@@ -234,7 +243,6 @@ void ShowAdvancedRDS() {
         RunPush(eonstringRun, RDSSprite, 35, 172, 165);
       }
       if (xPos3 != 0) eonstringShown = 0;
-      eonticker = millis();
     }
   }
 
@@ -265,7 +273,7 @@ void ShowAdvancedRDS() {
       RDSSprite.pushSprite(35, 146);
     }
   } else {
-    if (millis() - rtplusticker >= 5) {
+    if (StepDue(rtplusticker, STEP_ADVANCED)) {
       if (xPos4 < -rtplusstringWidth) xPos4 = 0;
       if (xPos4 == 0) {
         if (millis() - rtplustickerhold >= 2000) {
@@ -284,7 +292,6 @@ void ShowAdvancedRDS() {
         RunPush(rtplusstringRun, RDSSprite, 35, 146, 165);
       }
       if (xPos4 != 0) rtplusstringShown = 0;
-      rtplusticker = millis();
     }
   }
 
@@ -780,7 +787,7 @@ void showPS() {
             drawRTString(PSSprite, stationNameLongString, xPos5, 4, RDSstatus ? RDSColor : RDSDropoutColor, RDSstatus ? RDSColorSmooth : RDSDropoutColorSmooth);
           }
         } else {
-          if (millis() - pslongticker >= 5) {
+          if (StepDue(pslongticker, advancedRDS ? STEP_ADVANCED : STEP_MAIN)) {
             if (xPos5 < -PSLongWidth) xPos5 = 0;
             if (xPos5 == 0) {
               if (millis() - pslongtickerhold >= 2000) {
@@ -791,7 +798,6 @@ void showPS() {
               xPos5--;
               pslongtickerhold = millis();
             }
-            pslongticker = millis();
 
             RunOn(runner, PSSprite, key, xPos5, 150);
             drawRTString(PSSprite, stationNameLongString, xPos5, 4, RDSstatus ? RDSColor : RDSDropoutColor, RDSstatus ? RDSColorSmooth : RDSDropoutColorSmooth);
@@ -1047,11 +1053,11 @@ void showRadioText() {
           if (advancedRDS) sprite.pushSprite(36, 220, 0, 0, 165, 19); else sprite.pushSprite(36, 220);
         }
       } else {
-        const unsigned long tick = advancedRDS ? 5 : 15;
-        if (millis() - rtticker >= tick) {
+        const bool catchUp = spectrumvisible || Tuner_Rds2_Active();          // These hold the loop up: as many pixels as the time asks for
+        const unsigned long tick = catchUp ? (advancedRDS ? 5 : 15) : advancedRDS ? STEP_ADVANCED : STEP_MAIN, waited = millis() - rtticker;
+        if (catchUp ? waited >= tick : StepDue(rtticker, tick)) {
           if (xPos != 0 || millis() - rttickerhold >= 1000) {                 // The text waits a second at its start
-            // As many pixels as the time asks for, so a slow loop (the MPX view) does not slow the text down
-            xPos -= spectrumvisible || Tuner_Rds2_Active() ? constrain((millis() - rtticker) / tick, 1UL, 10UL) : 1UL;   // Catch up only when the spectrum or RDS2 holds the loop up
+            xPos -= catchUp ? constrain(waited / tick, 1UL, 10UL) : 1UL;
             rttickerhold = millis();
           }
 
@@ -1065,7 +1071,7 @@ void showRadioText() {
             RunPush(runner, sprite, 36, 220, visible);
           }
           if (xPos != 0) shown = 0;
-          rtticker = millis();
+          if (catchUp) rtticker = millis();
         }
       }
     }
@@ -1586,7 +1592,7 @@ void ShowAFEON() {
         FullLineSprite.pushSprite(5, 220);
       }
     } else {
-      if (millis() - rtticker >= 5) {
+      if (StepDue(rtticker, STEP_AF)) {
         if (xPos < -AIDWidth) xPos = 0;
         if (xPos == 0) {
           if (millis() - rttickerhold >= 2000) {
@@ -1605,7 +1611,6 @@ void ShowAFEON() {
           RunPush(run, FullLineSprite, 5, 220, 308);
         }
         if (xPos != 0) shown = 0;
-        rtticker = millis();
       }
     }
   }
