@@ -274,7 +274,7 @@ byte SelectorMode(byte index);
 byte BWOption(byte sel);
 void drawBWButton(byte sel, bool selected);
 byte &Demod();
-extern const uint16_t popupbackground[], popupbackground_wo[];                                  // menugraphics.h, only once in the flash
+extern const PackedPicture popupbackground, popupbackground_wo;                                  // menugraphics.h, only once in the flash
 void BuildFreqKeypad();
 String AirFrequencyText(unsigned int freq);
 bool AMBandEnabled(byte b);

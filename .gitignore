@@ -1,0 +1,16 @@
+# Build
+.pio/
+__pycache__/
+*.pyc
+
+# Never: a backup of a radio holds the name and the password of the Wi-Fi network
+sauvegardes/
+backup*/
+*.bin
+*.img
+*.elf
+
+# Measurements and recordings
+mesure_son.json
+*.log
+*.wav

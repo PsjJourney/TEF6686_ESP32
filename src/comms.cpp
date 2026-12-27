@@ -23,7 +23,6 @@ static unsigned int scanner_end;
 static unsigned int scanner_start;
 static unsigned int scanner_step;
 static unsigned long signalstatustimer;
-static uint8_t buff_pos;
 extern mem presets[];
 
 static char hostname[] = "tef";                                                                 // For mDNS, and given to the router with DHCP so the name also works where mDNS does not reach
@@ -516,35 +515,38 @@ void Communication() {
 }
 
 static bool fromNetwork = false;                                                                  // Where the line in buff came from
-void XDRGTKRoutine() {
-  if (XDRGTKUSB) {
-    fromNetwork = false;
-    while (Serial.available() > 0) {
-      char c = Serial.read();
-      if (buff_pos < 16 && c != '\n') {
-        buff[buff_pos++] = c;
-      } else {
-        buff[buff_pos] = '\0';
-        buff_pos = 0;
-        XDRGTKdata = true;
-        break;
-      }
-    }
-  }
 
-  if (XDRGTKTCP && RemoteClient.available() > 0) {
-    fromNetwork = true;
-    while (RemoteClient.available() > 0) {
-      char c = RemoteClient.read();
-      if (buff_pos < 16 && c != '\n') {
-        buff[buff_pos++] = c;
-      } else {
-        buff[buff_pos] = '\0';
-        buff_pos = 0;
-        XDRGTKdata = true;
-        break;
-      }
+// The cable and the network each have a line of their own: what came half over the one never ends up in front of the other
+struct LineIn {
+  char text[17];
+  uint8_t used;
+  bool over;                                                                                      // Too long: the rest is no command of its own
+};
+
+static bool LineOf(Stream &from, LineIn &line) {
+  while (from.available() > 0) {
+    const char c = from.read();
+    if (c == '\n') {
+      const bool whole = !line.over;
+      line.text[line.used] = 0;
+      line.used = line.over = 0;
+      if (!whole) continue;
+      memcpy(buff, line.text, sizeof(buff));
+      return true;
     }
+    if (line.used < 16) line.text[line.used++] = c; else line.over = true;
+  }
+  return false;
+}
+
+void XDRGTKRoutine() {
+  static LineIn cable, network;
+  if (XDRGTKUSB && LineOf(Serial, cable)) {
+    fromNetwork = false;
+    XDRGTKdata = true;
+  } else if (XDRGTKTCP && LineOf(RemoteClient, network)) {
+    fromNetwork = true;
+    XDRGTKdata = true;
   }
 
   if (XDRGTKdata) {

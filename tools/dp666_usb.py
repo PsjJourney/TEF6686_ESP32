@@ -304,8 +304,10 @@ class Hub:
             c.sendall(b"o1,0\n")
             self.clients.append(c)
             while line := f.readline(200):
-                if line[:1] not in b"X~":                   # Quitter ne concerne que ce programme-la
-                    self.send(line if line.endswith(b"\n") else line + b"\n")
+                line = line.rstrip(b"\r\n")
+                # Une seule commande entiere : ce qui depasse ou contient ~ pourrait devenir une commande du cable. Quitter (X) ne concerne que ce programme-la
+                if 0 < len(line) <= 16 and line.isascii() and line.decode("latin1").isprintable() and b"~" not in line and line[:1] != b"X":
+                    self.send(line + b"\n")
         except OSError:
             pass
         finally:

@@ -25,7 +25,7 @@ using fs::FS;
 #include "src/config.h"
 #include "src/TEF668X.h"
 #include "src/constants.h"
-#include "src/language.h"
+#include "src/language_table.h"
 #include "src/gui.h"
 #include "src/comms.h"
 #include "src/rds.h"
@@ -459,8 +459,8 @@ unsigned long tottimer;
 unsigned long tuningtimer;
 unsigned long udplogtimer;
 unsigned long udptimer;
-const size_t language_totalnumber = sizeof(myLanguage) / sizeof(myLanguage[0]);
-const size_t language_entrynumber = sizeof(myLanguage[0]) / sizeof(myLanguage[0][0]);
+const size_t language_totalnumber = LANGUAGES;
+const size_t language_entrynumber = TEXTS;
 
 struct HSV {
   float h;
@@ -1198,12 +1198,41 @@ void AttakyKeyEvents() {
 }
 #endif
 
+// For the meters and the squelch. The tuner is asked 50 times a second, as often as the meters move. The passes in between go on with the
+// same values: ShowSignalLevel() puts its averages in place of them
+static void ReadQuality() {
+  static int16_t level, offset;
+  static uint16_t usn, wam, bw, mod;
+  static int8_t snr;
+  static unsigned long asked = 0, tuned = 0;
+  static byte tunedBand = 255;
+  if (millis() - asked >= 18 || tuned != tuningtimer || tunedBand != band) {
+    asked = millis();
+    tuned = tuningtimer;
+    tunedBand = band;
+    if (FMTuned()) radio.getStatus(level, usn, wam, offset, bw, mod, snr); else radio.getStatusAM(level, usn, wam, offset, bw, mod, snr);
+  }
+  SStatus = level;
+  USN = usn;
+  WAM = wam;
+  OStatus = offset;
+  BW = bw;
+  MStatus = mod;
+  CN = snr;
+}
+
 void loop() {
   morseStep();
   AboutTick();
   wifiPoll();
   AudioLoop();
   if (SpectrumLoop()) return;                                                                   // Sweep in progress or input taken by the spectrum view
+  if (!spectrumvisible && !seek && !scandxmode) {                                               // As often as when every pass still drew and asked everything: the processor sleeps in between
+    static unsigned long passed = 0;
+    const unsigned long pass = 10, took = millis() - passed;
+    if (took < pass) delay(pass - took);
+    passed = millis();
+  }
   radio.amOnly = band == BAND_LW || band == BAND_MW;
   radio.updateLevel();
   CWDecode();
@@ -1562,13 +1591,7 @@ void loop() {
     }
 
   } else {
-    if (af || !screenmute || XDRGTKTCP || XDRGTKUSB) {
-      if (FMTuned()) {
-        radio.getStatus(SStatus, USN, WAM, OStatus, BW, MStatus, CN);
-      } else {
-        radio.getStatusAM(SStatus, USN, WAM, OStatus, BW, MStatus, CN);
-      }
-    }
+    if (af || !screenmute || XDRGTKTCP || XDRGTKUSB) ReadQuality();
     if (!BWtune && !freqkeypadtune && !freqBandPicker && !menu) {
       doSquelch();
       if (millis() >= tuningtimer + 200) readRds();
@@ -3870,6 +3893,19 @@ static bool ModeSquelchOpen(int level) {
   return open;
 }
 
+// Every pass asks for it. Drawn when it changes, and once a second in case something else was there
+static void ShowSpeaker(int color) {
+  static int shown = -1, background = -1;
+  static uint32_t page = 0;
+  static unsigned long since = 0;
+  if (color == shown && BackgroundColor == background && page == tft.pages && millis() - since < 1000) return;
+  shown = color;
+  background = BackgroundColor;
+  page = tft.pages;
+  since = millis();
+  drawIcon(249, 4, Speaker, 28, 24, color);
+}
+
 void doSquelch() {
   // PI squelch (discussion #421): on a memory channel with a stored PI the audio only opens
   // when that PI is confirmed. Another PI mutes at once, RDS loss mutes after a short hold.
@@ -3923,7 +3959,7 @@ void doSquelch() {
         if (SQ || BWreset) {
           if (!seek) radio.setUnMute();
           if (!screenmute && !seek) {
-            drawIcon(249, 4, Speaker, 28, 24, GreyoutColor);
+            ShowSpeaker(GreyoutColor);
           }
           autosquelchtimer = millis();
           SQ = false;
@@ -3932,7 +3968,7 @@ void doSquelch() {
         if ((!SQ || BWreset) && (millis() >= autosquelchtimer + 1000)) {
           radio.setMute();
           if (!screenmute && !seek) {
-            drawIcon(249, 4, Speaker, 28, 24, PrimaryColor);
+            ShowSpeaker(PrimaryColor);
           }
           autosquelchtimer = millis();
           SQ = true;
@@ -3942,13 +3978,13 @@ void doSquelch() {
       if (AMSignalPresent() && (!scandxmode || !scanmute)) {
         if (!seek) radio.setUnMute();
         if (!screenmute && !seek) {
-          drawIcon(249, 4, Speaker, 28, 24, GreyoutColor);
+          ShowSpeaker(GreyoutColor);
         }
         SQ = false;
       } else {
         radio.setMute();
         if (!screenmute && !seek) {
-          drawIcon(249, 4, Speaker, 28, 24, PrimaryColor);
+          ShowSpeaker(PrimaryColor);
         }
         SQ = true;
       }
@@ -3980,13 +4016,13 @@ void doSquelch() {
           if ((Squelch < SStatus || Squelch == -100 || Squelch == 0) && !piblock) {
             if (!seek) radio.setUnMute();
             if (!screenmute && !seek) {
-              drawIcon(249, 4, Speaker, 28, 24, GreyoutColor);
+              ShowSpeaker(GreyoutColor);
             }
             SQ = false;
           } else {
             radio.setMute();
             if (!screenmute && !seek) {
-              drawIcon(249, 4, Speaker, 28, 24, PrimaryColor);
+              ShowSpeaker(PrimaryColor);
             }
             SQ = true;
           }
@@ -3994,13 +4030,13 @@ void doSquelch() {
           if (Stereostatus && !piblock) {
             radio.setUnMute();
             if (!screenmute && !seek) {
-              drawIcon(249, 4, Speaker, 28, 24, GreyoutColor);
+              ShowSpeaker(GreyoutColor);
             }
             SQ = false;
           } else {
             radio.setMute();
             if (!screenmute && !seek) {
-              drawIcon(249, 4, Speaker, 28, 24, PrimaryColor);
+              ShowSpeaker(PrimaryColor);
             }
             SQ = true;
           }
@@ -4028,13 +4064,13 @@ void doSquelch() {
         if (ModeSquelchOpen(modeLevel) && !piblock) {
           if (!seek) radio.setUnMute();
           if (!screenmute && !seek) {
-            drawIcon(249, 4, Speaker, 28, 24, GreyoutColor);
+            ShowSpeaker(GreyoutColor);
           }
           SQ = false;
         } else {
           radio.setMute();
           if (!screenmute && !seek) {
-            drawIcon(249, 4, Speaker, 28, 24, PrimaryColor);
+            ShowSpeaker(PrimaryColor);
           }
           SQ = true;
         }
@@ -4042,13 +4078,13 @@ void doSquelch() {
         if ((Squelch < SStatus || Squelch == -100 || Squelch == 0) && !piblock) {
           if (!seek) radio.setUnMute();
           if (!screenmute && !seek) {
-            drawIcon(249, 4, Speaker, 28, 24, GreyoutColor);
+            ShowSpeaker(GreyoutColor);
           }
           SQ = false;
         } else {
           radio.setMute();
           if (!screenmute && !seek) {
-            drawIcon(249, 4, Speaker, 28, 24, PrimaryColor);
+            ShowSpeaker(PrimaryColor);
           }
           SQ = true;
         }
@@ -4056,13 +4092,13 @@ void doSquelch() {
         if (Stereostatus && !piblock) {
           if (!seek) radio.setUnMute();
           if (!screenmute && !seek) {
-            drawIcon(249, 4, Speaker, 28, 24, GreyoutColor);
+            ShowSpeaker(GreyoutColor);
           }
           SQ = false;
         } else {
           radio.setMute();
           if (!screenmute && !seek) {
-            drawIcon(249, 4, Speaker, 28, 24, PrimaryColor);
+            ShowSpeaker(PrimaryColor);
           }
           SQ = true;
         }
@@ -4072,7 +4108,7 @@ void doSquelch() {
       static bool piblockold;
       if (piblock != piblockold) {
         if (piblock) radio.setMute(); else if (!seek) radio.setUnMute();
-        if (!screenmute && !seek) drawIcon(249, 4, Speaker, 28, 24, piblock ? PrimaryColor : GreyoutColor);
+        if (!screenmute && !seek) ShowSpeaker(piblock ? PrimaryColor : GreyoutColor);
         SQ = piblock;
         piblockold = piblock;
       }
@@ -7137,7 +7173,25 @@ uint16_t HSVtoRGB565(float h, float s, float v) {
 
 const char* textUI(uint16_t number) {
   if (number >= language_entrynumber) return "Overflow";
-  return (const char*)pgm_read_ptr(&(myLanguage[language][number]));
+  // The texts are packed, see tools/pack_language.py. A text stays until about a thousand more characters were asked for
+  static char texts[1024 + LONGEST_TEXT];
+  static uint16_t place = 0;
+  const uint8_t which = language < LANGUAGES ? language : 0;
+  const uint8_t *from = textData + textStarts[which * ((TEXTS + 7) / 8) + number / 8];
+  for (uint8_t skip = number % 8; skip; from++) if (!*from) skip--;
+  if (place >= 1024) place = 0;
+  char *const text = texts + place;
+  uint8_t waiting[32], n = 0;                                                                   // Second halves of the pairs that are taken apart
+  while (n || *from) {
+    uint8_t code = n ? waiting[--n] : *from++;
+    while (const uint8_t second = textPairs[which][code][1]) {
+      waiting[n++] = second;
+      code = textPairs[which][code][0];
+    }
+    texts[place++] = code;
+  }
+  texts[place++] = 0;
+  return text;
 }
 
 void WaitSetupControlsReleased() {
@@ -7221,9 +7275,9 @@ uint32_t testMenu = 0;
 void TestView(int what) {
   switch (what) {
     case 19:                                                                                    // The packed fonts, to compare with tools/pack_fonts.py
-      for (const uint8_t *font : {FONT16, FONT16_CHS, FONT28, FONT28_CHS}) {
+      for (const uint8_t *font : {FONT16, FONT16_CHS, FONT28, FONT28_CHS, FONT48, FREQFONT0, FREQFONT1, FREQFONT2, FREQFONT3, FREQFONT4}) {
         const uint32_t start = micros(), crc = FontCheck(font);
-        Serial.printf("~font %08X %lu us %u\n", (unsigned) crc, micros() - start, font[2] << 8 | font[3]);
+        Serial.printf("~font %08X %lu us %u\n", (unsigned) crc, micros() - start, *(const uint16_t *) font);
         delay(1);
       }
       break;

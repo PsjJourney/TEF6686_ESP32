@@ -1162,13 +1162,18 @@ bool Tuner_Deviation(uint16_t &deviation) {
   Data_Accelerator = true;                                                                        // Without the pause of 2 ms after a command
   uint16_t cells[4];
   bool ok;
-  if (AudioBusActive() && audioSpeed) {                                                           // One command in place of three
-    ok = Tuner_Read_Memory4(mpxTuner->control - 2, cells);
-    high = cells[0];
-    low = cells[1];
-    speed = audioSpeed;
-  } else {
-    ok = Tuner_Read_Memory(mpxTuner->control - 2, high) && Tuner_Read_Memory(mpxTuner->control - 1, low) && Tuner_Read_Memory(mpxTuner->rate, speed);
+  static uint16_t rate = 0;
+  static unsigned long rateTime = 0;
+  ok = Tuner_Read_Memory4(mpxTuner->control - 2, cells);                                          // One command in place of three
+  high = cells[0];
+  low = cells[1];
+  if (AudioBusActive() && audioSpeed) speed = audioSpeed;
+  else {
+    if (ok && (rate == 0 || millis() - rateTime >= 250)) {                                        // Only another frequency can change it
+      rateTime = millis();
+      ok = Tuner_Read_Memory(mpxTuner->rate, rate);
+    }
+    speed = rate;
   }
   if (!ok) {
     Data_Accelerator = accelerator;

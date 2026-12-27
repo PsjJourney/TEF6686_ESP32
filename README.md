@@ -7,6 +7,18 @@ What it adds:
 - FM sound in stereo with 8 or 9 bits per difference, whichever the link has the time for. AM, SSB and NFM in 16 bits.
 - `tools/dp666.py` (backup, build checks, installation over the cable) and `tools/dp666_usb.py` (listen over USB).
 
+Lighter, with the same functions and the same picture on every screen (branch `perf`), measured in an emulator on an FM station with running RDS text:
+
+| | v3.0.0 with sound | `perf` |
+|---|---|---|
+| Storage used | 3 605 705 bytes (93 %) | 2 790 057 bytes (72 %) |
+| Commands to the tuner | 604 a second | 204 a second |
+| Data to the display | 628 kB/s | about 300 kB/s |
+
+- `tools/pack_fonts.py`, `pack_pictures.py`, `pack_stations.py` and `pack_language.py` make the packed tables. Change the texts in `src/language.h`, then run `pack_language.py`.
+- `tools/emu/`: runs the firmware in Espressif's QEMU with a tuner made in software (`pio run -e emu`, `run.py`), and compares every screen of two versions (`tour.py`).
+- The `attaky` build does not compile in this fork: the sound is written for the ESP32 only.
+
 Make a backup of the radio before the first installation. Same license as the original: GNU GPL v3.
 
 ---

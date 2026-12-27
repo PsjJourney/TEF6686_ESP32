@@ -1,98 +1,71 @@
 #include "tft_panel.h"
-#include "room.h"
 #include <esp_rom_crc.h>
 
-#define GLYPH_ROOM 1024                                             // At least the "largest" that tools/pack_fonts.py prints
+#define GLYPH_ROOM 1024                                             // As ROOM in tools/pack_fonts.py
+#define MOST_GLYPHS 704                                             // Of the packed fonts
 
-// TFT_eSPI keeps a table with the sizes of every glyph in RAM for each font it loads, 8.4 kB for the
-// normal fonts, and every sprite loads its own. With Wi-Fi on there is no room for that. Here the
-// display and the sprites that use the same font share one table; the last one to let go frees it.
-
-struct SharedFont {
-  const uint8_t *font;
-  uint8_t users;
-  TFT_eSPI::fontMetrics metrics;
-  uint16_t *unicode;
-  uint8_t *height, *width, *advance;
-  int16_t *dY;
-  int8_t *dX;
-  uint32_t *bitmap;
+// The fonts as tools/pack_fonts.py makes them. TFT_eSPI makes tables with the sizes of all characters in RAM, 8.4 kB for a font. Here
+// they are in the flash already, in the same form, and the library only gets to know where
+struct Font {
+  uint16_t count, ascent, descent, maxDescent, packed, unused;
+  uint32_t places[];
+  const uint16_t *unicode() const { return (const uint16_t *)(places + count); }
+  const int16_t *dY() const { return (const int16_t *)(unicode() + count); }
+  const uint8_t *height() const { return (const uint8_t *)(dY() + count); }
+  const uint8_t *width() const { return height() + count; }
+  const uint8_t *advance() const { return width() + count; }
+  const int8_t *dX() const { return (const int8_t *)(advance() + count); }
+  const uint8_t *odds() const { return (const uint8_t *)(dX() + count); }
 };
 
-static SharedFont shared[6];
+static uint8_t pixels[GLYPH_ROOM];                                  // Of the character that is drawn
+static const uint32_t allThere[MOST_GLYPHS] PROGMEM = {0};          // Where the library finds a character of a packed font in there
+static const Font *lastFont = nullptr;                              // The character that is in there
+static uint16_t lastIndex;
 
-void LoadSharedFont(TFT_eSPI &target, const uint8_t *font) {
-  if (font == nullptr) return;
-  if (target.fontLoaded) UnloadSharedFont(target);
-
-  SharedFont *slot = nullptr;
-  for (SharedFont &entry : shared) {
-    if (entry.users && entry.font == font) {
-      target.gFont = entry.metrics;
-      target.gUnicode = entry.unicode;
-      target.gHeight = entry.height;
-      target.gWidth = entry.width;
-      target.gxAdvance = entry.advance;
-      target.gdY = entry.dY;
-      target.gdX = entry.dX;
-      target.gBitmap = entry.bitmap;
-      target.fontLoaded = true;
+void LoadSharedFont(TFT_eSPI &target, const uint8_t *array) {
+  if (array == nullptr) return;
+  const Font *font = (const Font *) array;
+  if (font->packed && font->count > MOST_GLYPHS) return;
+  target.gFont.gArray = font->packed ? pixels : array;
+  target.gFont.gCount = font->count;
+  target.gFont.ascent = target.gFont.maxAscent = font->ascent;
+  target.gFont.descent = font->descent;
+  target.gFont.maxDescent = font->maxDescent;
+  target.gFont.yAdvance = font->ascent + font->maxDescent;
+  target.gFont.spaceWidth = (font->ascent + font->descent) * 2 / 7;
+  target.gUnicode = (uint16_t *) font->unicode();                   // The library only reads them
+  target.gHeight = (uint8_t *) font->height();
+  target.gWidth = (uint8_t *) font->width();
+  target.gxAdvance = (uint8_t *) font->advance();
+  target.gdY = (int16_t *) font->dY();
+  target.gdX = (int8_t *) font->dX();
+  target.gBitmap = (uint32_t *) (font->packed ? allThere : font->places);
+  target.fontLoaded = true;
 #ifdef FONT_FS_AVAILABLE
-      target.fs_font = false;                                       // It starts as true and only loadFont() clears it
+  target.fs_font = false;                                           // It starts as true and only loadFont() clears it
 #endif
-      entry.users++;
-      return;
-    }
-    if (!entry.users) slot = &entry;
-  }
-
-  // The library does not check if it gets its memory. A text in the small built-in font is better than a restart
-  uint32_t count = font[2] << 8 | font[3];
-  MakeRoom(count * 12 + 2048);
-  if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < count * 4 || heap_caps_get_free_size(MALLOC_CAP_8BIT) < count * 12 + 512) return;
-
-  target.loadFont(font);
-  // The places of the bitmaps are whole words, so they can live in the memory that only takes those (see rft.cpp)
-  uint32_t *places = target.gBitmap ? (uint32_t *)heap_caps_malloc(count * 4, MALLOC_CAP_EXEC | MALLOC_CAP_32BIT) : nullptr;
-  if (places) {
-    for (uint32_t i = 0; i < count; i++) places[i] = target.gBitmap[i];
-    free(target.gBitmap);
-    target.gBitmap = places;
-  }
-  if (slot) *slot = {font, 1, target.gFont, target.gUnicode, target.gHeight, target.gWidth, target.gxAdvance, target.gdY, target.gdX, target.gBitmap};
 }
 
 void UnloadSharedFont(TFT_eSPI &target) {
-  for (SharedFont &entry : shared) {
-    if (!entry.users || entry.unicode != target.gUnicode) continue;
-    if (--entry.users) {                                            // Still in use: only let go of it
-      target.gUnicode = nullptr;
-      target.gHeight = target.gWidth = target.gxAdvance = nullptr;
-      target.gdY = nullptr;
-      target.gdX = nullptr;
-      target.gBitmap = nullptr;
-    }
-    break;
-  }
-  target.unloadFont();
+  target.gUnicode = nullptr;                                        // Nothing to free
+  target.gHeight = target.gWidth = target.gxAdvance = nullptr;
+  target.gdY = nullptr;
+  target.gdX = nullptr;
+  target.gBitmap = nullptr;
+  target.gFont.gArray = nullptr;
+  target.fontLoaded = false;
 }
-
-// ---- Packed fonts, made by tools/pack_fonts.py ----
-static uint8_t pixels[GLYPH_ROOM];                                  // Of the character that is drawn
-
-static const uint8_t *lastFont = nullptr;                            // The character that is in there
-static uint16_t lastIndex;
 
 static inline __attribute__((always_inline)) byte Kind(byte v) {
   return v == 0 ? 0 : v == 255 ? 3 : v < 128 ? 1 : 2;
 }
 
-static void IRAM_ATTR __attribute__((optimize("O2"))) Unpack(const uint8_t *font, uint32_t index) {
-  const uint32_t count = font[2] << 8 | font[3];
-  const uint8_t *head = font + 24 + 28 * index, *odds = font + 24 + 28 * count;
-  const int h = head[7], w = head[11], size = w * h;
+static void IRAM_ATTR __attribute__((optimize("O2"))) Unpack(const Font *font, uint32_t index) {
+  const uint8_t *odds = font->odds();
+  const int h = font->height()[index], w = font->width()[index], size = w * h;
   if (size == 0 || size > (int) sizeof(pixels)) return;
-  const uint8_t *in = font + (head[24] << 24 | head[25] << 16 | head[26] << 8 | head[27]);
+  const uint8_t *in = (const uint8_t *) font + font->places[index];
   uint32_t lo = 0, hi = 0xFFFFFFFF, now = in[0] << 24 | in[1] << 16 | in[2] << 8 | in[3];
   in += 4;
   auto ask = [&](uint32_t cell) -> bool {
@@ -126,24 +99,125 @@ static void IRAM_ATTR __attribute__((optimize("O2"))) Unpack(const uint8_t *font
 }
 
 void UnpackGlyph(TFT_eSPI &target, uint16_t code) {
-  const uint8_t *font = target.gFont.gArray;
   uint16_t index = 0;
-  if (!target.fontLoaded || !target.gBitmap || !font || font[7] != 12 || !target.getUnicodeIndex(code, &index)) return;
+  if (!target.fontLoaded || target.gFont.gArray != pixels || !target.getUnicodeIndex(code, &index)) return;
+  const Font *font = (const Font *) ((uint32_t) target.gUnicode - 4 * target.gFont.gCount - offsetof(Font, places));
   if (font != lastFont || index != lastIndex) Unpack(font, index);
   lastFont = font;
   lastIndex = index;
-  target.gBitmap[index] = (uint32_t) pixels - (uint32_t) font;      // Where the library looks
 }
 
-uint32_t FontCheck(const uint8_t *font) {
+// A character outside of the sprite, or of the part that can be drawn on, only takes its room
+void FontSprite::drawGlyph(uint16_t code) {
+  uint16_t i = 0;
+  if (_created && fontLoaded && !_fillbg && !textwrapY) {
+    if (cursor_y >= height()) return;                                                           // Went on to a second line, that is not there
+    if (code > 0x20 && (cursor_x != 0 || _vpX > 0) && getUnicodeIndex(code, &i) && !(textwrapX && cursor_x + gWidth[i] + gdX[i] > width())
+        && (cursor_x + gdX[i] + gWidth[i] <= _vpX || cursor_x + gdX[i] >= _vpW)) {
+      cursor_x += gxAdvance[i];
+      bg_cursor_x = last_cursor_x = cursor_x;
+      return;
+    }
+  }
+  if (code > 0x20 && cursor_x == 0) nudged = true;
+  UnpackGlyph(*this, code);
+  TFT_eSprite::drawGlyph(code);
+}
+
+uint32_t __attribute__((optimize("O2"))) FontSprite::sum() const {
+  uint32_t sum = 0;
+  if (_created) for (const uint32_t *p = (const uint32_t *) _img, *end = p + _iwidth * _iheight / 2; p < end; p++) sum = (sum << 5 | sum >> 27) ^ *p;
+  return sum;
+}
+
+void FontSprite::roll(int n, int visible) {
+  const int left = visible - n - rollTail(visible);
+  for (int y = 0; y < _iheight; y++) {
+    uint16_t *line = _img + y * _iwidth;
+    memmove(line, line + n, left * 2);
+  }
+  setViewport(left, 0, visible - left, _iheight, false);
+}
+
+void FontSprite::pushRolled(TFT_eSPI &display, int32_t x, int32_t y, int n, int visible) {
+  static const int GAP = 12;                                                                    // A new window takes as long as this many pixels
+  const int tail = visible - rollTail(visible);
+  const bool swap = display.getSwapBytes();
+  display.setSwapBytes(false);
+  display.startWrite();
+  for (int row = 0; row < _iheight; row++) {
+    const uint16_t *line = _img + row * _iwidth;
+    int from = -1, to = 0;                                                                      // What has to go, until a gap comes
+    for (int i = 0; i <= visible; i++) {
+      const bool changed = i < visible && (i < n || i >= tail || line[i] != line[i - n]);       // The one that was here is n to the left now
+      if (changed) {
+        if (from < 0) from = i;
+        to = i + 1;
+      } else if (from >= 0 && (i == visible || i - to >= GAP)) {
+        display.setWindow(x + from, y + row, x + to - 1, y + row);
+        display.pushPixels(line + from, to - from);
+        from = -1;
+      }
+    }
+  }
+  display.endWrite();
+  display.setSwapBytes(swap);
+}
+
+uint32_t FontCheck(const uint8_t *array) {
+  const Font *font = (const Font *) array;
   uint32_t crc = 0;
   lastFont = nullptr;
-  for (uint32_t i = 0; i < (uint32_t) (font[2] << 8 | font[3]); i++) {
-    const uint8_t *head = font + 24 + 28 * i;
-    Unpack(font, i);
-    crc = esp_rom_crc32_le(crc, pixels, head[7] * head[11]);
+  for (uint32_t i = 0; i < font->count; i++) {
+    const uint32_t size = font->height()[i] * font->width()[i];
+    if (font->packed) Unpack(font, i);
+    crc = esp_rom_crc32_le(crc, font->packed ? pixels : array + font->places[i], size);
   }
   return crc;
+}
+
+// ---- Packed pictures, made by tools/pack_pictures.py ----
+// The pixels from..to of a row
+static void IRAM_ATTR __attribute__((optimize("O2"))) UnpackRow(const PackedPicture &picture, int row, int from, int to, uint16_t *line) {
+  const uint8_t *run = picture.runs + picture.rows[row];
+  for (int x = 0; x < to; run += 2) {
+    const int end = min(x + run[0] + 1, to);
+    const uint16_t colour = picture.colours[run[1]];
+    for (x = max(x, from); x < end; x++) *line++ = colour;
+    x = end;
+  }
+}
+
+void TFTPanel::pushImage(int32_t x, int32_t y, int32_t w, int32_t h, const PackedPicture &picture) {
+  if (_vpOoB || w != picture.width || h != picture.height) return;
+  x += _xDatum;
+  y += _yDatum;
+  const int32_t left = max(x, _vpX), top = max(y, _vpY), right = min(x + w, _vpW), bottom = min(y + h, _vpH);
+  if (left >= right || top >= bottom) return;
+  if (w == 320) pages++;
+  uint16_t line[right - left];
+  int last = -1;
+  startWrite();
+  setWindow(left, top, right - 1, bottom - 1);
+  for (int32_t row = top - y; row < bottom - y; row++) {
+    if (last != picture.rows[row]) UnpackRow(picture, row, left - x, right - x, line);           // Many rows are the same as the one above
+    last = picture.rows[row];
+    pushPixels(line, right - left);
+  }
+  endWrite();
+}
+
+void FontSprite::pushImage(int32_t x, int32_t y, int32_t w, int32_t h, const PackedPicture &picture) {
+  if (!_created || _vpOoB || _bpp != 16 || w != picture.width || h != picture.height) return;
+  x += _xDatum;
+  y += _yDatum;
+  const int32_t left = max(x, _vpX), top = max(y, _vpY), right = min(x + w, _vpW), bottom = min(y + h, _vpH);
+  if (left >= right) return;
+  for (int32_t to = top; to < bottom; to++) {
+    uint16_t *line = _img + left + to * _iwidth;
+    UnpackRow(picture, to - y, left - x, right - x, line);
+    if (_swapBytes) for (int32_t i = 0; i < right - left; i++) line[i] = __builtin_bswap16(line[i]);
+  }
 }
 
 // ---- The block of the main screen sprites ----

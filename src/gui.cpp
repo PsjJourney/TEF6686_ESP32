@@ -6099,7 +6099,7 @@ void drawButton(const char* text, int x, int y, int w, int h, bool active, bool 
   tft.drawRect(x - 2, y - 2, w + 4, h + 4, outline);
   tft.drawRect(x - 1, y - 1, w + 2, h + 2, outline);
 
-  const uint16_t *picture = ThemeBase() == 7 ? bwselector_wo : bwselector;
+  const PackedPicture &picture = ThemeBase() == 7 ? bwselector_wo : bwselector;
   if (w == 70 && h == 30) {
     tft.pushImage(x, y, 70, 30, picture);
   } else {

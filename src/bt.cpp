@@ -166,6 +166,10 @@ static void Connect() {                                             // Only ever
   Be(PAGING);
 }
 
+static bool MayPair(const uint8_t *who) {                           // The one that was chosen, for a minute, and only when there is no key: another could use its address
+  return known && !haveKey && millis() - chosenAt < 60000 && !memcmp(who, address, 6);
+}
+
 static void LoseKey() {                                             // Time again to put it in pairing mode
   if (haveKey) chosenAt = millis();
   haveKey = false;
@@ -541,9 +545,10 @@ static void Signals(const uint8_t *p, uint16_t left) {
     switch (code) {
       case 2: {                                                     // It wants a channel: a is its use, b its end
         const uint16_t psm = a == STREAMING && Find(STREAMING) ? SOUND : a;
-        Channel *c = (psm == 1 || psm == STREAMING || (psm == CONTROL && !Find(CONTROL)) || (psm == SOUND && !Find(SOUND))) ? NewChannel(psm, b, false) : nullptr;
+        const bool safe = secured || psm == 1;                       // Before the key is checked it can only ask what we are. Look() asks for the key when it does not itself
+        Channel *c = safe && (psm == 1 || psm == STREAMING || (psm == CONTROL && !Find(CONTROL)) || (psm == SOUND && !Find(SOUND))) ? NewChannel(psm, b, false) : nullptr;
         const uint16_t cid = c ? Cid(c) : 0;
-        const uint8_t r[] = {(uint8_t)cid, (uint8_t)(cid >> 8), (uint8_t)b, (uint8_t)(b >> 8), (uint8_t)(c ? 0 : 2), 0, 0, 0};
+        const uint8_t r[] = {(uint8_t)cid, (uint8_t)(cid >> 8), (uint8_t)b, (uint8_t)(b >> 8), (uint8_t)(c ? 0 : safe ? 2 : 3), 0, 0, 0};
         Signal(3, id, r, 8);
         if (c) Settings(c);
       } break;
@@ -754,7 +759,7 @@ static void Event(const uint8_t *p, uint16_t n) {
       NextCommand();
       break;
     case 0x16:
-      if (!known || memcmp(d, address, 6)) To(0x040E, d);
+      if (!MayPair(d)) To(0x040E, d);
       else To(0x040D, d, {4, '0', '0', '0', '0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}); break;   // Old ones
     case 0x17: {
       uint8_t r[22];
@@ -764,15 +769,15 @@ static void Event(const uint8_t *p, uint16_t n) {
       Command(have ? 0x040B : 0x040C, r, have ? 22 : 6);
     } break;
     case 0x18:
-      if (!known || memcmp(d, address, 6)) break;
+      if (!known || haveKey || memcmp(d, address, 6)) break;         // Began in its minute, or there would be no key
       memcpy(key, d + 6, 16);
       haveKey = true;
       Save();
       break;
     case 0x31:                                                      // No keys, no display. And nobody but the one that was chosen
-      if (known && !memcmp(d, address, 6)) To(0x042B, d, {3, 0, 4}); else To(0x0434, d, {0x18});
+      if (MayPair(d)) To(0x042B, d, {3, 0, 4}); else To(0x0434, d, {0x18});
       break;
-    case 0x33: To(known && !memcmp(d, address, 6) ? 0x042C : 0x042D, d); break;
+    case 0x33: To(MayPair(d) ? 0x042C : 0x042D, d); break;
   }
 }
 
