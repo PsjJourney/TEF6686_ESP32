@@ -299,6 +299,7 @@ class PortalServer : public WebServer {
 };
 
 boolean WiFiConnect::startConfigurationPortal(int8_t cancelPin) {
+  loopBeat = 0;                                                     // See audio.cpp: waits for somebody with a phone
   delay(50);
 
   WiFi.mode(WIFI_AP_STA);

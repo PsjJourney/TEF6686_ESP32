@@ -1098,6 +1098,10 @@ bool SpectrumOpen() {
   return true;
 }
 
+void SpectrumClose() {
+  if (spectrumvisible) Close();
+}
+
 bool SpectrumMPXOpen() {
   if (!OnFM() || spectrumvisible || screenmute || freq_in || advancedRDS || afscreen || rdsstatscreen || menu || keylock || scandxmode || memorystore || XDRScan) return false;
   work = (MpxWork*)malloc(sizeof(MpxWork));

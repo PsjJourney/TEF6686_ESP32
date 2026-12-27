@@ -5,6 +5,8 @@
 // Fonts shared by the display and the sprites, see tft_panel.cpp
 void LoadSharedFont(TFT_eSPI &target, const uint8_t *font);
 void UnloadSharedFont(TFT_eSPI &target);
+void UnpackGlyph(TFT_eSPI &target, uint16_t code);
+uint32_t FontCheck(const uint8_t *font);                              // crc32 of all the pixels, as tools/pack_fonts.py prints it
 
 // The sprites of the main screen take their memory from one block that is reserved first thing at the start, where
 // there is still room in one piece. When they are all given back that block is free as a whole, which a decoder
@@ -14,12 +16,15 @@ class FontSprite : public TFT_eSprite {
     using TFT_eSprite::TFT_eSprite;
     void loadFont(const uint8_t *font) { LoadSharedFont(*this, font); }
     void unloadFont() { UnloadSharedFont(*this); }
+    void drawGlyph(uint16_t code) { UnpackGlyph(*this, code); TFT_eSprite::drawGlyph(code); }
     void *createSpriteArena(int16_t w, int16_t h);                                              // From the block, else from the heap
+    void shareSprite(FontSprite &other, int16_t w, int16_t h);                                  // In the memory of a sprite that is never in use at the same moment
     void deleteSprite();
     static void ArenaInit(size_t bytes);
     static void *ArenaFree(size_t bytes);                                                       // The block when no sprite is in it, else nullptr
   private:
-    bool fromArena = false;
+    bool fromArena = false, shared = false;
+    void Use(uint8_t *memory, int16_t w, int16_t h, size_t size);
 };
 
 // The panel size is a runtime setting (Main settings -> Device -> ARS display), so this
@@ -31,6 +36,7 @@ class TFTPanel : public TFT_eSPI {
     using TFT_eSPI::TFT_eSPI;
     void loadFont(const uint8_t *font) { LoadSharedFont(*this, font); }
     void unloadFont() { UnloadSharedFont(*this); }
+    void drawGlyph(uint16_t code) override { UnpackGlyph(*this, code); TFT_eSPI::drawGlyph(code); }
     void setPanelSize(int16_t w, int16_t h) {
       _init_width = _width = w;
       _init_height = _height = h;

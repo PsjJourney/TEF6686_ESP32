@@ -12,6 +12,7 @@
 extern bool spectrumvisible;                                                                    // The plot is on the main screen
 
 bool SpectrumOpen();
+void SpectrumClose();
 bool SpectrumMPXOpen();                                                                         // BW + BAND on FM: the spectrum of the MPX signal; false when it does not apply
 bool SpectrumSWGrid();                                                                          // Main screen: the short wave metre band grid (BW + BAND, or a tap on the label)
 bool SpectrumLoop();                                                                            // Top of loop(): input and sweep; true when the rest of the loop must be skipped

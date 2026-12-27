@@ -1,5 +1,6 @@
 #include "TEF668X.h"
 #include "Tuner_Patch_Lithio_V102_p224.h"
+#include "audio.h"
 #include "Tuner_Patch_Lithio_V205_p512.h"
 #include <Wire.h>
 #include "config.h"
@@ -10,7 +11,7 @@
 #define TEF_I2C_ADDR     0x64   // most modules
 #define TEF_I2C_ADDR_ALT 0x65   // some modules, see discussion #820
 
-static uint8_t tefAddress = TEF_I2C_ADDR;  // the address the tuner was found on
+uint8_t tefAddress = TEF_I2C_ADDR;  // the address the tuner was found on
 bool Data_Accelerator = false;
 
 const unsigned char tuner_init_tab[] PROGMEM = {
@@ -38,13 +39,17 @@ static const unsigned char clock_12000[] PROGMEM = {0x00, 0xB7, 0x1B, 0x00, 0x00
 static const unsigned char clock_55000[] PROGMEM = {0x03, 0x4E, 0x5A, 0xAE, 0x00, 0x01};
 
 static SemaphoreHandle_t tunerLock = nullptr;
+static uint8_t lockDepth = 0;                                                                    // Only changed by who holds the lock
 
 void Tuner_Lock() {
   if (!tunerLock) tunerLock = xSemaphoreCreateRecursiveMutex();
   xSemaphoreTakeRecursive(tunerLock, portMAX_DELAY);
+  if (!lockDepth) AudioBusCatchUp();
+  if (!lockDepth++) AudioBusPause();                                                              // The sound over WiFi shares the pins
 }
 
 void Tuner_Unlock() {
+  if (!--lockDepth) AudioBusResume();
   xSemaphoreGiveRecursive(tunerLock);
 }
 
@@ -54,20 +59,86 @@ struct TunerGuard {
   ~TunerGuard() { Tuner_Unlock(); }
 };
 
+// The last commands with the sound on. It stops when the tuner does not answer any more; "~!" on the USB port shows it
+struct BoxEntry {
+  uint32_t at, since;
+  uint8_t len, result, tries, bytes[9];
+};
+static BoxEntry box[32];
+static uint8_t boxNext = 0, boxFailed = 0;
+
+static void Record(const uint8_t *buf, uint16_t len, uint8_t result, uint8_t tries, uint32_t since) {
+  if (boxFailed >= 8) return;
+  boxFailed = result ? boxFailed + 1 : 0;
+  BoxEntry &e = box[boxNext++ % 32];
+  e.at = micros();
+  e.since = since;
+  e.len = len;
+  e.result = result;
+  e.tries = tries;
+  memset(e.bytes, 0, sizeof(e.bytes));
+  memcpy(e.bytes, buf, min((int)len, 9));
+}
+
+void Tuner_BlackBox() {
+  Serial.printf("~box %u\n", boxFailed);
+  for (byte i = 0; i < 32; i++) {
+    const BoxEntry &e = box[(boxNext + i) % 32];
+    Serial.printf("~%lu since %lu len %u result %u tries %u ", (unsigned long)e.at, (unsigned long)e.since, e.len, e.result, e.tries);
+    for (byte k = 0; k < 9; k++) Serial.printf("%02X", e.bytes[k]);
+    Serial.print("\n");
+  }
+}
+
 bool Tuner_WriteBuffer(unsigned char *buf, uint16_t len) {
-  TunerGuard guard;
-  Wire.beginTransmission(tefAddress);
-  Wire.write(buf, len);
-  uint8_t r = Wire.endTransmission();
-  if (!Data_Accelerator) delay(2);
+  uint8_t r;
+  bool pause = !Data_Accelerator;
+  {
+    TunerGuard guard;
+    const uint32_t since = AudioBusSince();
+    byte used = 0;
+    // The tuner does not answer when it is still busy with the command before, for some tens of microseconds
+    for (byte tries = 0; ; tries++) {
+      if (AudioBusActive() && audioTune[8] && len <= 30) {
+        r = !AudioBusTransfer(buf, len, nullptr, 0);
+      } else {
+        Wire.beginTransmission(tefAddress);
+        Wire.write(buf, len);
+        r = Wire.endTransmission();
+      }
+      used = tries;
+      if (r == 0 || tries == 7) break;
+      delayMicroseconds(40);
+    }
+    if (AudioBusActive()) {
+      AudioBusWrote(true);
+      Record(buf, len, r, used, since);
+    }
+    // With the sound on, the bus must not be away for that long: no pause before an answer, and after others it is given back first
+    if (AudioBusActive()) {
+      if (lockDepth > 1) pause = false;
+    } else if (pause) {
+      delay(2);
+      pause = false;
+    }
+  }
+  if (pause) delay(2);
   return (r == 0);
 }
 
 bool Tuner_ReadBuffer(unsigned char *buf, uint16_t len) {
   TunerGuard guard;
-  Wire.requestFrom((uint8_t)tefAddress, (uint8_t)len);
-  if (Wire.available() == len) {
+  for (byte tries = 0; tries < 4; tries++) {
+    if (tries) delayMicroseconds(40);
+    if (AudioBusActive() && audioTune[8] && len <= 30) {
+      if (!AudioBusTransfer(nullptr, 0, buf, len)) continue;
+      AudioBusWrote(false);
+      return true;
+    }
+    Wire.requestFrom((uint8_t)tefAddress, (uint8_t)len);
+    if (Wire.available() != len) continue;
     for (uint16_t i = 0; i < len; i++) buf[i] = Wire.read();
+    AudioBusWrote(false);
     return true;
   }
   return false;
@@ -892,10 +963,12 @@ static const PatchWord polarLut102[] = {
   {33, {0x3F, 0xFF}},
 };
 
+#include "audio_patch.h"
+
 // The changes for a variant, in the order in which they are made
 static byte Tuner_Patch_Changes(byte TEF, byte variant, bool lut, PatchChanges *list) {
   byte n = 0;
-  bool demod = variant & (PATCH_SSB | PATCH_NFM);
+  bool demod = variant & (PATCH_SSB | PATCH_NFM | PATCH_AUDIO_AM);
 #ifdef HAS_AIR_BAND
   bool air = variant & PATCH_AIR;
 #else
@@ -925,6 +998,12 @@ static byte Tuner_Patch_Changes(byte TEF, byte variant, bool lut, PatchChanges *
     list[n++] = lut ? PatchChanges PATCH_CHANGES(baseLut102) : PatchChanges PATCH_CHANGES(basePatch102);
     if (variant & PATCH_POLAR) {                                                                  // Only for itself
       list[n++] = lut ? PatchChanges PATCH_CHANGES(polarLut102) : PatchChanges PATCH_CHANGES(polarPatch102);
+      if (variant & PATCH_AUDIO) list[n++] = lut ? PatchChanges PATCH_CHANGES(audioLutPolar102) : PatchChanges PATCH_CHANGES(audioPatchPolar102);
+      return n;
+    }
+    if (variant & PATCH_AUDIO) {                                                                  // The same
+      list[n++] = lut ? PatchChanges PATCH_CHANGES(polarLut102) : PatchChanges PATCH_CHANGES(audioPatch102);
+      if (lut) list[n++] = PATCH_CHANGES(audioLutPolar102);
       return n;
     }
 #ifdef HAS_AIR_BAND
@@ -938,6 +1017,7 @@ static byte Tuner_Patch_Changes(byte TEF, byte variant, bool lut, PatchChanges *
     list[n++] = PATCH_CHANGES(ssbPatch102);
     list[n++] = PATCH_CHANGES(nfmPatch102);
     list[n++] = PATCH_CHANGES(scalePatch102);
+    if (variant & PATCH_AUDIO_AM) list[n++] = variant & PATCH_NFM ? PatchChanges PATCH_CHANGES(audioPatchNFM102) : air ? PatchChanges PATCH_CHANGES(audioPatchAir102) : PatchChanges PATCH_CHANGES(audioPatchAM102);   // Over what this mode does not need
 #ifdef HAS_AIR_BAND
     if (air) list[n++] = PATCH_CHANGES(finePatch102);
 #endif
@@ -945,12 +1025,18 @@ static byte Tuner_Patch_Changes(byte TEF, byte variant, bool lut, PatchChanges *
   return n;
 }
 
+// One command without any pause, and by the controller of the sound when that is on: the driver of Wire must not run then
+static bool SendNow(uint8_t *cmd, uint8_t len) {
+  if (AudioBusActive() && audioTune[8]) return Tuner_WriteBuffer(cmd, len);
+  Wire.beginTransmission(tefAddress);
+  Wire.write(cmd, len);
+  return Wire.endTransmission() == 0;
+}
+
 bool Tuner_Read_Memory_Now(uint16_t address, uint16_t &value) {
   TunerGuard guard;
   unsigned char cmd[] = {0xFA, 0x82, 0x01, 0x00, 0x00, highByte(address), lowByte(address)}, answer[2];
-  Wire.beginTransmission(tefAddress);
-  Wire.write(cmd, sizeof(cmd));
-  if (Wire.endTransmission() != 0 || !Tuner_ReadBuffer(answer, 2)) return false;
+  if (!SendNow(cmd, sizeof(cmd)) || !Tuner_ReadBuffer(answer, 2)) return false;
   value = word(answer[0], answer[1]);
   return true;
 }
@@ -994,7 +1080,16 @@ struct PolarTuner {
 };
 static const PolarTuner polar205 = {0x1A50, 0x1E40, 0x1F00, 0x1F20, 0x1F9C, 0x1FB8, 0x18FC, 0x18AD};
 static const PolarTuner polar102 = {0x0D10, 0x01C0, 0x0280, 0x02E0, 0x02A0, 0x0080, 0x0751, 0x08F9};
+static uint16_t mpxBuffer = 0;                                                                    // Where the samples of the MPX view go
+static uint16_t audioSpeed = 0;                                                                   // Of the last Tuner_Audio_Speed()
+static bool soundReady = false;                                                                   // The cells of the sound are set, once for every load: somebody may be reading
+static byte loadedVariant = PATCH_NORMAL;                                                       // For the start values of V102
 static const PolarTuner *polarTuner = nullptr;                                                    // Null without the patch of polar stereo
+
+// The sound comes in 9 bits (audioPatch102). There is no room for that beside polar stereo
+bool Tuner_Audio_Nine() {
+  return (loadedVariant & (PATCH_AUDIO | PATCH_POLAR)) == PATCH_AUDIO;
+}
 
 // Only with the normal patch, which is the one of FM, or that of polar stereo. The cells hold garbage after a reset
 bool Tuner_Deviation_Start(byte TEF, bool polar) {
@@ -1008,9 +1103,51 @@ bool Tuner_Deviation_Start(byte TEF, bool polar) {
   if (TEF == 205) Tuner_Write_Memory(0x1923, 0x63A7);                                           // FA 81 reads 4 words at once
   polarTuner = !polar ? nullptr : TEF == 102 ? &polar102 : &polar205;
   if (polar) Tuner_Polar_Start();                                                                 // Before the hook runs
+  mpxBuffer = mpxTuner->control + 2;
+  if (loadedVariant & PATCH_AUDIO) {
+    mpxBuffer = 0x01C0;                                                                           // The ring of the sound is where the samples were
+    // Last request, count down, pointer to the samples, number, two rests, -, -, block, delay
+    const uint16_t state = loadedVariant & PATCH_POLAR ? 0x1EE0 : 0x02E0;                         // Polar stereo has its table there
+    if (loadedVariant & PATCH_POLAR && !polar) {                                                  // The MPX view takes the buffers of the decoder
+      Tuner_Write_Memory(polar102.state - 15, 0xDEAD);                                            // Which stands still then
+      for (byte i = 0; i < 2; i++) Tuner_Write_Memory(polar102.audio + i, polar102.sound + i);
+    }
+    uint16_t cells[28] = {0, 0, (uint16_t)(state + 16), 0, 0, 0, 0, 0, 0x1F00, audioTiming.delay};
+    byte count = 10;
+    if (Tuner_Audio_Nine()) {                                                                     // 2 x 8 samples from cell 12 on, the first is the last one of the block before
+      cells[2] = state + 13;
+      cells[9] = 4;
+      count = 28;
+      uint8_t rest[] = {0x07, 0, 1};                                                              // See AudioBusRest()
+      Tuner_WriteBuffer(rest, sizeof(rest));
+    }
+    if (!soundReady) {
+      for (byte i = 0; i < count; i++) Tuner_Write_Memory(state + i, cells[i]);
+      for (byte i = 0; i < AUDIO_PLACES; i++) Tuner_Write_Memory(0x1F00 + 9 * i, 0);
+      soundReady = true;
+    }
+  }
   if (TEF == 102) Tuner_Write_Memory(RDS102 + 1, 0);                                              // No RDS2 yet
   Tuner_Write_Memory(0x0EA0, mpxTuner->hook);
   Data_Accelerator = accelerator;
+  return true;
+}
+
+// The cells of the sound of AM, before Tuner_Patch_Mode() lets it run: free memory there, unlike those of FM
+void Tuner_Sound_Start_AM() {
+  mpxTuner = &mpx102;                                                                             // For Tuner_Read_Memory4(), also without FM before
+  // Last request, count down, pointer to the samples, -, samples to go, -, two rests, -, delay
+  const uint16_t cells[] = {0, 0, 0x1F01, 0, 8, 0, 0, 0, 0, audioTiming.delay};
+  for (byte i = 0; i < sizeof(cells) / 2; i++) Tuner_Write_Memory(0x1EE0 + i, cells[i]);
+  for (byte i = 0; i < AUDIO_PLACES; i++) Tuner_Write_Memory(0x1F00 + 9 * i, ((i - AUDIO_PLACES) & 0xFF) << 8 | AUDIO_MONO);
+}
+
+bool Tuner_Read_Memory4(uint16_t address, uint16_t *values) {
+  if (!mpxTuner) return false;
+  TunerGuard guard;
+  unsigned char cmd[] = {0xFA, 0x81, 0x01, 0x00, mpxTuner->sub, highByte(address), lowByte(address)}, answer[8];
+  if (!Tuner_WriteBuffer(cmd, sizeof(cmd)) || !Tuner_ReadBuffer(answer, 8)) return false;
+  for (byte i = 0; i < 4; i++) values[i] = word(answer[2 * i], answer[2 * i + 1]);
   return true;
 }
 
@@ -1020,9 +1157,20 @@ bool Tuner_Deviation_Start(byte TEF, bool polar) {
 bool Tuner_Deviation(uint16_t &deviation) {
   uint16_t high, low, speed = 0;
   if (!mpxTuner) return false;
+  TunerGuard guard;                                                                               // In one go, for the sound over WiFi
   bool accelerator = Data_Accelerator;
   Data_Accelerator = true;                                                                        // Without the pause of 2 ms after a command
-  if (!Tuner_Read_Memory(mpxTuner->control - 2, high) || !Tuner_Read_Memory(mpxTuner->control - 1, low) || !Tuner_Read_Memory(mpxTuner->rate, speed)) {
+  uint16_t cells[4];
+  bool ok;
+  if (AudioBusActive() && audioSpeed) {                                                           // One command in place of three
+    ok = Tuner_Read_Memory4(mpxTuner->control - 2, cells);
+    high = cells[0];
+    low = cells[1];
+    speed = audioSpeed;
+  } else {
+    ok = Tuner_Read_Memory(mpxTuner->control - 2, high) && Tuner_Read_Memory(mpxTuner->control - 1, low) && Tuner_Read_Memory(mpxTuner->rate, speed);
+  }
+  if (!ok) {
     Data_Accelerator = accelerator;
     return false;
   }
@@ -1084,6 +1232,7 @@ static void Tuner_Polar_Start() {
   polarRouted = false;
   rds2On = false;
   polarLocked = false;
+  if (polarTuner == &polar102) Tuner_Write_Memory(p.state - 15, 0xDEAD);                          // It waits, also when it ran already
   for (uint16_t i = 0; i < 192; i++) Tuner_Write_Memory(p.buf + i, 0);
   for (byte i = 0; i < 32; i++) Tuner_Write_Memory(p.coef + i, polarCoef[i]);
   for (byte k = 0; k < 4; k++) {
@@ -1222,7 +1371,7 @@ static bool Tuner_Rds2_Start102(byte stream) {
 }
 
 bool Tuner_Rds2_Start(byte stream) {
-  if (!mpxTuner || stream > 3) return false;
+  if (!mpxTuner || stream > 3 || loadedVariant & PATCH_AUDIO) return false;                       // The sound over WiFi or USB has its room
   if (mpxTuner == &mpx102) return polarTuner ? false : Tuner_Rds2_Start102(stream);   // Its polar patch has no RDS2
   if (!polarTuner || !polarPeriod) return false;                                                  // Only with the patch of polar stereo
   rds2 = &rds205;
@@ -1282,9 +1431,7 @@ float Tuner_Rds2_Nominal() {
 static void Tuner_Rds2_Write(uint16_t address, uint16_t value) {
   TunerGuard guard;
   unsigned char cmd[] = {0xFA, 0x02, 0x01, 0x00, 0x00, highByte(address), lowByte(address), highByte(value), lowByte(value)};
-  Wire.beginTransmission(tefAddress);
-  Wire.write(cmd, sizeof(cmd));
-  Wire.endTransmission();
+  SendNow(cmd, sizeof(cmd));
 }
 
 // Another stream while RDS2 runs, from the task: no pauses. Streams 1 and 2 share the table
@@ -1349,7 +1496,7 @@ bool Tuner_MPX(byte TEF, bool on) {
 void Tuner_MPX_Start() {
   if (!mpxTuner) return;
   if (rds2On && rds2 == &rds102) Tuner_Rds2_Stop();                                               // Its ring is where the samples go
-  Tuner_Write_Memory(mpxTuner->control, mpxTuner->control + 2);
+  Tuner_Write_Memory(mpxTuner->control, mpxBuffer);
   Tuner_Write_Memory(mpxTuner->control + 1, Tuner_MPX_Samples() / 4);
 }
 
@@ -1366,7 +1513,7 @@ bool Tuner_MPX_Ready(unsigned long &rate) {
 bool Tuner_MPX_Read(uint16_t index, int8_t *samples) {
   if (!mpxTuner) return false;
   TunerGuard guard;
-  const uint16_t address = mpxTuner->control + 2 + index / 2;
+  const uint16_t address = mpxBuffer + index / 2;
   unsigned char cmd[] = {0xFA, 0x81, 0x01, 0x00, mpxTuner->sub, highByte(address), lowByte(address)};
   return Tuner_WriteBuffer(cmd, sizeof(cmd)) && Tuner_ReadBuffer((unsigned char*)samples, 8);      // A repeated start gave wrong answers at 1 MHz
 }
@@ -1378,10 +1525,11 @@ void Tuner_Patch_Mode(byte TEF, byte variant) {
   const uint16_t off = v102 ? 0x3FFF : 0xDFFF;
   const uint16_t detector = v102 ? 0x421D : 0x824D, gain = v102 ? 0x421B : 0x824B, half = v102 ? 0x668E : 0xB083;
   bool ssb = variant & PATCH_SSB;
+  const uint16_t sound = variant & PATCH_AUDIO_AM ? 0x4215 : off;                                 // In the entry of the mode that is not in the patch
   const uint16_t entries[][2] = {
     {(uint16_t)(v102 ? 29 : 47), off},                                                            // First the sound of AM itself
-    {(uint16_t)(v102 ? 36 : 48), variant & PATCH_NFM ? detector : off},                           // Detector for NFM
-    {(uint16_t)(v102 ? 33 : 46), ssb ? gain : off},                                               // Gain control for SSB
+    {(uint16_t)(v102 ? 36 : 48), variant & PATCH_NFM ? detector : sound},                           // Detector for NFM
+    {(uint16_t)(v102 ? 33 : 46), ssb ? gain : variant & PATCH_NFM ? sound : off},                                               // Gain control for SSB
     {(uint16_t)(v102 ? 29 : 47), ssb ? detector : off},                                           // Detector for SSB
     {(uint16_t)(v102 ? 61 : 27), ssb ? half : off}                                                // 0.5 kHz higher, not on VHF
   };
@@ -1486,11 +1634,11 @@ static bool Tuner_Wait(byte state) {
 }
 
 // Fast is for a change of patch while the radio is on, with short pauses and large blocks
-static byte loadedVariant = PATCH_NORMAL;                                                       // For the start values of V102
 
 bool Tuner_Patch(byte TEF, byte variant, bool fast) {
   TunerGuard guard;
   loadedVariant = variant;
+  soundReady = false;
   rds2On = false;
   polarLocked = false;
   PatchChanges list[9];
@@ -1650,4 +1798,10 @@ void Tuner_Init(const unsigned char *table) {
     if (!Tuner_Table_Write(p + i)) break;
     i += pgm_read_byte(p + i) + 1;
   }
+}
+
+// Frames per second of the sound, times 64 / 1125 * 8: 19200 or 18489, depending on the frequency. 0: not known
+uint16_t Tuner_Audio_Speed() {
+  uint16_t speed = 0;
+  return audioSpeed = loadedVariant & (PATCH_AUDIO | PATCH_AUDIO_AM) && Tuner_Read_Memory_Now(mpx102.rate, speed) ? speed : 0;
 }

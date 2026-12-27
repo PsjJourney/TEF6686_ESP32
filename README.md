@@ -1,3 +1,16 @@
+# TEF6686_ESP32 SuperOmega
+Modified version of [PE5PVB/TEF6686_ESP32](https://github.com/PE5PVB/TEF6686_ESP32) v3.0.0, since December 2026. Made for and tested on the DeepElec DP-666 (TEF6686 V102), without any change to the hardware.
+
+What it adds:
+- The sound of the radio over **Wi-Fi** (HTTP and RTSP), **USB** or **Bluetooth** (A2DP), one at a time: Menu > Audio. On all bands and in all modes, VHF included.
+- Bluetooth: choose the speaker or the headphones in the list of the menu, forget it there too. The volume of the radio goes with it.
+- FM sound in stereo with 8 or 9 bits per difference, whichever the link has the time for. AM, SSB and NFM in 16 bits.
+- `tools/dp666.py` (backup, build checks, installation over the cable) and `tools/dp666_usb.py` (listen over USB).
+
+Make a backup of the radio before the first installation. Same license as the original: GNU GPL v3.
+
+---
+
 [![contributions welcome](https://img.shields.io/badge/contributions-welcome-brightgreen.svg?style=flat)](https://github.com/PE5PVB/TEF6686_ESP32#contributing)
 [![License](https://img.shields.io/badge/license%20-%20GNU_GPLv3-GPLv3?color=blue)](https://github.com/PE5PVB/TEF6686_ESP32/blob/main/LICENSE)
 

@@ -1,4 +1,5 @@
 #include "JPEGdecoder.h"
+#include "room.h"
 
 // JPEG decoder without PSRAM, baseline (SOF0) and progressive (SOF2), up to 320x240 pixels.
 // Progressive: for each MCU row the file is read again from the start and all scans are decoded, keeping only the
@@ -1009,6 +1010,7 @@ bool JPEGdecoder(const char* filename, TFT_eSPI& tft,
     size_t pixelBufSize = blocksPerRow * 64;
     size_t bitmapSize = d->totalImageBlocks * 8;
     size_t totalSize = coefSize + pixelBufSize + bitmapSize;
+    MakeRoom(coefSize + pixelBufSize + 12000);
     if (heap_caps_get_free_size(MALLOC_CAP_8BIT) < coefSize + pixelBufSize + 12000) {   // Wi-Fi stops for good without memory
       free(d); f.close();
       return false;

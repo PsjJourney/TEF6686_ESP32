@@ -1,4 +1,5 @@
 #include "rft.h"
+#include "room.h"
 #include "TEF668X.h"
 #include <FS.h>
 using fs::FS;
@@ -19,7 +20,7 @@ static uint8_t *got, *crcKnown, *chunkOk;
 // the memory of the ESP32 that only takes whole words. Normal memory is only taken while enough of it stays free:
 // Wi-Fi stops for good when it runs out
 #define RFT_PART       1024
-#define RFT_KEEP_FREE  10240
+#define RFT_KEEP_FREE  (memoryHeld ? 22000U : 10240U)   // With the sound over Wi-Fi on, which needs 14000 and holds up to 8000 for a moment: it goes before a very large logo
 static uint32_t *data[RFT_MAX_SIZE / RFT_PART + 1];
 static inline uint8_t Byte(uint32_t i) {
   const uint32_t *part = data[i / RFT_PART];
@@ -28,7 +29,10 @@ static inline uint8_t Byte(uint32_t i) {
 static bool Room(uint32_t i) {
   uint32_t *&part = data[i / RFT_PART];
   if (part) return true;
-  part = (uint32_t *)heap_caps_malloc(RFT_PART, MALLOC_CAP_EXEC | MALLOC_CAP_32BIT);
+  // The memory for code is 8 kB or so, and after that this takes the normal one without a word
+  if (heap_caps_get_free_size(MALLOC_CAP_8BIT) > RFT_KEEP_FREE + RFT_PART || heap_caps_get_free_size(MALLOC_CAP_32BIT) > heap_caps_get_free_size(MALLOC_CAP_8BIT) + RFT_PART + 64) {
+    part = (uint32_t *)heap_caps_malloc(RFT_PART, MALLOC_CAP_EXEC | MALLOC_CAP_32BIT);
+  }
   if (!part && heap_caps_get_free_size(MALLOC_CAP_8BIT) > RFT_KEEP_FREE + RFT_PART) part = (uint32_t *)malloc(RFT_PART);
   return part;
 }

@@ -56,7 +56,7 @@ void NTPupdate() {
     return;
   }
 
-  while (ntpUdp.parsePacket() > 0);     // Drop replies that came in too late
+  while (ntpUdp.parsePacket() > 0) ntpUdp.clear();     // Drop replies that came in too late
 
   if (!WiFi.hostByName(ntpServerName, ntpServerIP)) {
     ntpFailed();
@@ -74,8 +74,9 @@ void ntpPoll() {
   byte packetBuffer[NTP_PACKET_SIZE];
 
   int packetSize = ntpUdp.parsePacket();
-  if (packetSize >= NTP_PACKET_SIZE && ntpUdp.remotePort() == 123) {
-    ntpUdp.read(packetBuffer, NTP_PACKET_SIZE);
+  const bool complete = packetSize >= NTP_PACKET_SIZE && ntpUdp.remotePort() == 123 && ntpUdp.read(packetBuffer, NTP_PACKET_SIZE) == NTP_PACKET_SIZE;
+  ntpUdp.clear();                       // Without this a long or foreign datagram blocked every later reply
+  if (complete) {
 
     uint64_t secsSince1900 =            // Transmit timestamp, bytes 40-43
       ((uint32_t)packetBuffer[40] << 24) |
@@ -94,11 +95,15 @@ void ntpPoll() {
     radio.rds.ctupdate = false;
     _ntpFailures = 0;
     _ntpState = 0;
+    ntpUdp.stop();                      // Closed until the next request, so nobody can fill it
+    ntpUdpStarted = false;
     return;
   }
 
   if (millis() - _ntpSendMs >= NTP_TIMEOUT_MS) {
     ntpFailed();
     _ntpState = 0;
+    ntpUdp.stop();
+    ntpUdpStarted = false;
   }
 }

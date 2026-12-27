@@ -725,6 +725,8 @@ class TEF6686 {
     void readRDS(byte showrdserrors);
     void SetFreq(uint16_t frequency, byte kHz = 0);                                             // FM in 10 kHz, plus 0 to 9 kHz
     bool getDeviation(uint16_t &deviation);
+    void forgetPatch();
+    bool soundPatch();                                                                          // The patch gives the sound to the ESP32, see audio.h
     bool setMPX(bool on);
     bool readMPX(int8_t *samples, unsigned long &rate);                                         // Tuner_MPX_Samples() of them
     byte getKHz(uint16_t frequency) { return frequency == currentfreq2 ? khz : 0; }             // The kHz this FM frequency was tuned with

@@ -1,4 +1,5 @@
 #include "logbook.h"
+#include "room.h"
 #include "constants.h"
 #include <EEPROM.h>
 #include <esp_timer.h>
@@ -119,11 +120,34 @@ static size_t FreeBytes() {
   return heap_caps_get_free_size(MALLOC_CAP_8BIT);
 }
 
+static uint32_t pageSince;                                                                      // When the answer began
+
+// Past the library, which waits 10 seconds with every part for a browser that went away without a word, and the radio with it. This gives the
+// whole page 6 seconds
+static bool Out(const char *text, size_t length) {
+  while (length) {
+    const int fd = webserver.client().fd(), n = fd < 0 ? -1 : send(fd, text, length, MSG_DONTWAIT);
+    if (n > 0) {
+      text += n;
+      length -= n;
+    } else if (fd < 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != ENOMEM && errno != ENOBUFS) || millis() - pageSince > 6000) {
+      webserver.client().stop();
+      return false;
+    } else {
+      delay(5);
+    }
+  }
+  return true;
+}
+
 // What the browser has not confirmed yet stays in memory, so each part waits until most of that is gone
 static void sendText(const char *text, size_t length) {
   while (length) {
-    size_t part = min(length, (size_t)1000);
-    webserver.sendContent(text, part);
+    const size_t part = min(length, (size_t)1000);
+    char size[8];
+    snprintf(size, sizeof(size), "%X\r\n", (unsigned)part);
+    if (webserver.chunks() && !Out(size, strlen(size))) return;
+    if (!Out(text, part) || (webserver.chunks() && !Out("\r\n", 2))) return;
     text += part;
     length -= part;
     for (byte i = 0; i < 50 && FreeBytes() + 1500 < freeBefore; i++) delay(2);
@@ -138,7 +162,7 @@ static void sendPiece(String &html) {
 void handleRoot() {
   // The page needs about 18 kB for a moment, also with an empty logbook, of which 2 kB is taken by now. With less it
   // came cut off and the radio stood still for 8 to 14 seconds, so the browser is asked to come back
-  if (FreeBytes() < 17000) {
+  if (!MakeRoom(17000)) {
     webserver.send(503, "text/html", "<meta http-equiv=\"refresh\" content=\"3\">Busy, trying again...");
     return;
   }
@@ -147,6 +171,7 @@ void handleRoot() {
     return;
   }
 
+  pageSince = millis();
   freeBefore = FreeBytes();
   webserver.setContentLength(CONTENT_LENGTH_UNKNOWN);
   webserver.send(200, "text/html", "");
@@ -253,7 +278,7 @@ void handleRoot() {
   html += "</body></html>";
 
   sendPiece(html);
-  webserver.sendContent("");                                                                   // The end of the page
+  if (webserver.endChunks()) Out("0\r\n\r\n", 5);                                                                   // The end of the page
 }
 
 void handleDownloadCSV() {
@@ -265,6 +290,7 @@ void handleDownloadCSV() {
 
   webserver.sendHeader("Content-Disposition", "attachment; filename=logbook.csv");
   webserver.setContentLength(file.size());
+  pageSince = millis();
   webserver.send(200, "text/csv", "");
   freeBefore = FreeBytes();
   char part[512];
@@ -460,6 +486,7 @@ bool isDST(time_t t) {
 }
 
 void handleLogo() {
+  pageSince = millis();
   freeBefore = FreeBytes();
   webserver.setContentLength(sizeof(logo_png));
   webserver.send(200, "image/png", "");

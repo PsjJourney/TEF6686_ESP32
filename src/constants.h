@@ -7,7 +7,8 @@
 #define VOL_MIN                     ATTAKY_VOL_MIN
 #define VOL_MAX                     ATTAKY_VOL_MAX
 #else
-#define ReadButton(pin)             digitalRead(pin)                                            // Buttons are plain GPIO on the reference hardware
+extern volatile uint32_t loopBeat;                                                                  // See audio.cpp: who looks at the buttons is not stuck
+#define ReadButton(pin)             (loopBeat = millis() | 1, digitalRead(pin))                                            // Buttons are plain GPIO on the reference hardware
 #define VOL_MIN                     -10
 #define VOL_MAX                     10
 #endif

@@ -11,7 +11,8 @@
 #include <RX8010SJ.h>               // https://github.com/Wh1teRabbitHU/RX8010SJ
 #include <FS.h>
 using fs::FS;
-#include <WebServer.h>
+#include "src/webguard.h"
+#include "src/room.h"
 #include <SPIFFS.h>
 #include "src/NTPupdate.h"
 #include "src/WiFiConnect.h"
@@ -33,11 +34,14 @@ using fs::FS;
 #include "src/eibi.h"
 #include "src/cw.h"
 #include "src/rtc_rx8010.h"
+#include "src/audio.h"
 #include "src/splash.h"
 #include "src/audiocues.h"
 #include "src/games.h"
 #include "src/spectrum.h"
+#include "src/rft.h"
 #include "src/slideshow.h"
+#include "src/bt.h"
 #include "src/theme_editor.h"
 
 #include "src/pins.h"
@@ -187,6 +191,7 @@ byte amagc;
 byte amnb;
 byte amscansens;
 byte audiomode;
+bool wifiKept;
 byte band;
 byte bandAM;
 byte bandFM;
@@ -227,7 +232,7 @@ byte amcodectcount;
 byte amgain;
 byte HighCutLevel;
 byte HighCutOffset;
-byte items[11] = {10, 10, 8, 10, 10, 10, 10, 10, 10, 9, 7};  // the Device page count is set by BuildMenu()
+byte items[11] = {10, 10, 10, 10, 10, 10, 10, 10, 10, 9, 7};  // the Device page count is set by BuildMenu()
 byte iMSEQ;
 byte iMSset;
 byte language;
@@ -479,7 +484,7 @@ WiFiConnect wc;
 WiFiServer Server(7373);
 WiFiClient RemoteClient;
 WiFiUDP Udp;
-WebServer webserver(80);
+RadioWebServer webserver(80);
 
 // Tuner start-up (patch, clock, init table) runs on the other core while the boot
 // animation plays; it only uses I2C, the animation only SPI.
@@ -541,6 +546,10 @@ static void ShowTunerInfo() {
 }
 
 void setup() {
+  BtBoot();
+  MemoryBegin();
+  Tuner_Lock();                                                                                 // Makes the lock, before there are two tasks
+  Tuner_Unlock();
   FontSprite::ArenaInit(56320);                                                                 // The main screen sprites live in this one block, first of all while the heap is whole
   WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
 #ifndef ATTAKY                                                                                  // Drive strength of the SPI lines on the reference board
@@ -760,6 +769,10 @@ void setup() {
     }
   }
 
+  AudioLoad();
+  wifiKept = wifi;
+  if (BtMode()) wifi = false;                                                                   // Stays as it was in the settings
+  if (audioUsb) Serial.setTxBufferSize(4096);
   if (USBmode) Serial.begin(19200); else Serial.begin(115200);
   Serial.setTimeout(100);                                                                       // readStringUntil() waits at most 100 ms for a line end
 
@@ -843,7 +856,6 @@ void setup() {
 
   RestoreMainSprites();
 
-  OneBigLineSprite.createSprite(270, 30);
   OneBigLineSprite.setSwapBytes(true);
   OneBigLineSprite.setTextWrap(false);
 
@@ -995,6 +1007,7 @@ void setup() {
     }
   });
   tryWiFi();
+  BtStart();
 
   radio.clearRDS(fullsearchrds);
   radio.setMute();
@@ -1021,25 +1034,18 @@ void setup() {
   tottimer = millis();
 }
 
-#ifdef ATTAKY
-// Keys without a counterpart on the reference hardware: LEFT / RIGHT act as the encoder,
-// UP / DOWN change the volume (saved 5 s after the last step), POWER is screen standby.
-static unsigned long attakyVolumeShown;
-static unsigned long attakyVolumeChanged;
-static bool attakyVolumeDirty;
+static unsigned long volumeShown;
 
-static bool AttakyVolumeHidden() {
+static bool VolumeHidden() {
   return screenmute || advancedRDS || afscreen || rdsstatscreen || menu || BWtune || freqkeypadtune || freqBandPicker || SpectrumCovers();
 }
 
 // Covers the modulation meter (x 2..189, y 127..160). After the first draw only the value
 // and the changed part of the bar are replaced, so the popup does not flicker.
-static void AttakyVolumePopupDraw() {
+static void VolumePopupDraw(const String &text, int w) {
   static String shown;
   static int wshown;
-  String text = String(VolSet) + " dB";
-  int w = map(VolSet, VOL_MIN, VOL_MAX, 0, 174);
-  if (attakyVolumeShown == 0) {
+  if (volumeShown == 0) {
     tft.fillRoundRect(2, 127, 188, 34, 4, BackgroundColor);
     tft.drawRoundRect(2, 127, 188, 34, 4, PrimaryColor);
     tftPrint(ALEFT, textUI(10), 9, 129, ActiveColor, ActiveColorSmooth, 16);
@@ -1056,7 +1062,7 @@ static void AttakyVolumePopupDraw() {
 }
 
 // Put the modulation meter back the way the main screen and the low level code draw it.
-static void AttakyVolumePopupHide() {
+static void VolumePopupHide() {
   tft.fillRect(2, 127, 188, 34, BackgroundColor);
   bool active = showmodulation && (band >= BAND_GAP || LowLevelInit);
   DrawModScale(active);
@@ -1069,6 +1075,40 @@ static void AttakyVolumePopupHide() {
     }
   }
 }
+
+// The volume of the Bluetooth speaker: push the knob and turn it. It keeps doing that until 1.5 s after the last step
+static unsigned long volumeUntil;
+
+static void VolumeKnobEnd() {
+  if (!volumeUntil) return;
+  volumeUntil = 0;
+  volumeShown = 0;
+  if (!VolumeHidden()) VolumePopupHide();
+}
+
+static void VolumeKnob(int clicks) {
+  for (int i = min(abs(clicks), 16); i > 0; i--) BtVolumeStep(clicks < 0);
+  volumeUntil = millis() + 1500;
+  if (VolumeHidden()) return;
+  VolumePopupDraw(String(BtVolume()) + " %", BtVolume() * 174 / 100);
+  volumeShown = millis();
+}
+
+// The knob is down on the main screen: true when it is turned too, false when it is let go or held for a second
+static bool VolumeKnobPush(unsigned long since) {
+  if (!BtConnected()) return false;
+  while (ReadButton(ROTARY_BUTTON) == LOW && millis() - since <= 1000) if (rotary) {
+    volumeUntil = millis() + 1500;
+    return true;
+  }
+  return false;
+}
+
+#ifdef ATTAKY
+// Keys without a counterpart on the reference hardware: LEFT / RIGHT act as the encoder,
+// UP / DOWN change the volume (saved 5 s after the last step), POWER is screen standby.
+static unsigned long attakyVolumeChanged;
+static bool attakyVolumeDirty;
 
 void AttakyVolumeStep(int8_t dir) {
   tottimer = millis();
@@ -1092,9 +1132,9 @@ void AttakyVolumeStep(int8_t dir) {
     attakyVolumeChanged = millis();
   }
   if (screensaverset > 0) screensavertimer = millis();
-  if (AttakyVolumeHidden()) return;
-  AttakyVolumePopupDraw();
-  attakyVolumeShown = millis();
+  if (VolumeHidden()) return;
+  VolumePopupDraw(String(VolSet) + " dB", map(VolSet, VOL_MIN, VOL_MAX, 0, 174));
+  volumeShown = millis();
 }
 
 void AttakyKeyEvents() {
@@ -1146,9 +1186,9 @@ void AttakyKeyEvents() {
     AttakyVolumeStep(vol == 1 ? 1 : -1);
   }
 
-  if (attakyVolumeShown != 0 && millis() - attakyVolumeShown >= 1500) {
-    attakyVolumeShown = 0;
-    if (!AttakyVolumeHidden()) AttakyVolumePopupHide();
+  if (volumeShown != 0 && millis() - volumeShown >= 1500) {
+    volumeShown = 0;
+    if (!VolumeHidden()) VolumePopupHide();
   }
   if (attakyVolumeDirty && millis() - attakyVolumeChanged >= 5000) {
     attakyVolumeDirty = false;
@@ -1162,6 +1202,7 @@ void loop() {
   morseStep();
   AboutTick();
   wifiPoll();
+  AudioLoop();
   if (SpectrumLoop()) return;                                                                   // Sweep in progress or input taken by the spectrum view
   radio.amOnly = band == BAND_LW || band == BAND_MW;
   radio.updateLevel();
@@ -1462,11 +1503,7 @@ void loop() {
 
   if ((SStatus / 10 > LowLevelSet) && !LowLevelInit && !BWtune && !freqkeypadtune && !freqBandPicker && !menu && band < BAND_GAP) {
     if (!screenmute && !advancedRDS && !rdsstatscreen && !afscreen) {
-#ifdef ATTAKY
-      if (showmodulation && !SpectrumCovers() && attakyVolumeShown == 0) DrawModScale(true);    // The volume popup covers it and draws it again when it goes
-#else
-      if (showmodulation && !SpectrumCovers()) DrawModScale(true);
-#endif
+      if (showmodulation && !SpectrumCovers() && volumeShown == 0) DrawModScale(true);          // The volume popup covers it and draws it again when it goes
       if (radio.rds.region == 0) {
         tftPrint(ALEFT, "PI:", 212, 193, ActiveColor, ActiveColorSmooth, 16);
       } else {
@@ -1486,11 +1523,7 @@ void loop() {
   if ((SStatus / 10 <= LowLevelSet) && band < BAND_GAP) {
     if (LowLevelInit && !BWtune && !freqkeypadtune && !freqBandPicker && !menu) {
       if (!screenmute && !rdsstatscreen && !afscreen && !advancedRDS) {
-#ifdef ATTAKY
-        if (showmodulation && !SpectrumCovers() && attakyVolumeShown == 0) {
-#else
-        if (showmodulation && !SpectrumCovers()) {
-#endif
+        if (showmodulation && !SpectrumCovers() && volumeShown == 0) {
           DrawModScale(false);
           tft.fillRect(16, 133, 174, 6, GreyoutColor);
         }
@@ -1604,7 +1637,9 @@ void loop() {
   }
   if (spectrumvisible) return;                                                                  // BAND + BW opened a view: BW is still held and belongs to it
 
-  if (ReadButton(ROTARY_BUTTON) == LOW) {
+  if (ReadButton(ROTARY_BUTTON) == LOW && volumeUntil) {
+    volumeUntil = millis() + 1500;                                                              // Still down: that is not another push
+  } else if (ReadButton(ROTARY_BUTTON) == LOW) {
     tottimer = millis();
     if (batteryWarningActive) {
       BatteryWarningDismiss();
@@ -2613,6 +2648,8 @@ void ButtonPress() {
       return;                      // Closing the screen is the whole action; do not also change the step size or arm a memory store
     }
     if (!BWtune && !freqkeypadtune && !freqBandPicker && !menu) {
+      const unsigned long pushed = millis();
+      if (VolumeKnobPush(pushed)) return;
       if (tunemode == TUNE_MEM) {
         if (!memorystore) {
           memorystore = true;
@@ -2635,7 +2672,7 @@ void ButtonPress() {
         }
       } else {
         if (!screenmute) drawIcon(249, 4, Speaker, 28, 24, GreyoutColor);
-        unsigned long counterold = millis();
+        unsigned long counterold = pushed;
         unsigned long counter = millis();
         while (ReadButton(ROTARY_BUTTON) == LOW && counter - counterold <= 1000) counter = millis();
 
@@ -3512,9 +3549,7 @@ void ShowBW() {
 
 void ShowModLevel() {
   if (SpectrumCovers()) return;
-#ifdef ATTAKY
-  if (attakyVolumeShown != 0) return;                                                           // The volume popup covers the meter
-#endif
+  if (volumeShown != 0) return;                                                                 // The volume popup covers the meter
   if (showmodulation) {
     int segments;
     MStatus = (MStatus > 120) ? 120 : MStatus;
@@ -3530,7 +3565,7 @@ void ShowModLevel() {
     static uint16_t lastDeviation = 0;
     static unsigned long deviationRead = 0;
     static bool fromPatch = false;
-    if (fm && millis() - deviationRead >= 50) {                                                   // The patch keeps the peak until it is read: windows of 50 ms
+    if (fm && millis() - deviationRead >= (AudioBusActive() ? audioTune[6] : 50)) {                                                   // The patch keeps the peak until it is read: windows of 50 ms
       deviationRead = millis();
       fromPatch = radio.getDeviation(lastDeviation);
     }
@@ -5439,12 +5474,14 @@ static void RotaryClick(int direction) {
 
 // The knob tunes by hand now, instead of moving through a menu, a list or the memory channels
 static bool RotaryTunes() {
+  if (volumeUntil) return true;                                                                 // Or it sets the volume
   return !(tunemode != TUNE_MAN || keylock || spectrumvisible || menu || BWtune || freqkeypadtune || freqBandPicker || afscreen || rdsstatscreen || scandxmode || batteryWarningActive || (screensavertriggered && !touchrotating));
 }
 
 // Tunes over all clicks at once and shows the frequency once, so fast turning loses nothing. It is
 // called between the slow parts of the loop too. What else the knob does is handled at the end of the loop
 void RotaryTune() {
+  if (volumeUntil && ((long)(millis() - volumeUntil) > 0 || !BtConnected() || menu || BWtune || freqkeypadtune || freqBandPicker)) VolumeKnobEnd();
   if (rotary == 0) {
     if (millis() - rotarytimer >= 15) rotarycounter = 0;                                        // The double step is over, also for other ways to tune
     return;
@@ -5457,6 +5494,10 @@ void RotaryTune() {
   tottimer = millis();
   if (screensaverset > 0 && !screensavertriggered) screensavertimer = millis();
   morseStop();
+  if (volumeUntil) {
+    if (clicks) VolumeKnob(clicks);
+    return;
+  }
   for (int i = min(abs(clicks), 20); i > 0; i--) if (clicks < 0) TuneUp(); else TuneDown();
   if (clicks == 0) return;
   AnnounceFreq();
@@ -5843,6 +5884,8 @@ void deepSleep() {
 
 // The EiBi download needs heap that the main screen sprites occupy; the popup only uses OneBigLineSprite.
 void ReleaseMainSprites() {
+  OneBigLineSprite.deleteSprite();                                                              // Memory of its own while the main ones are away
+  OneBigLineSprite.createSprite(270, 30);
   FrequencySprite.unloadFont();
   FrequencySprite.deleteSprite();
   RDSSprite.unloadFont();
@@ -5883,6 +5926,8 @@ void OpenDXModeMenu() {                                                         
 
 void RestoreMainSprites() {
   FrequencySprite.createSpriteArena(200, 50);
+  OneBigLineSprite.deleteSprite();
+  OneBigLineSprite.shareSprite(FrequencySprite, 270, 30);                                       // Both are filled, drawn and shown in one go, so 16 kB is enough for the two
   FrequencySprite.setTextDatum(TR_DATUM);
   FrequencySprite.setSwapBytes(true);
   FrequencySprite.setTextWrap(false);
@@ -5998,7 +6043,7 @@ void endMenu() {
   EEPROM.writeByte(EE_BYTE_REGION, radio.rds.region);
   EEPROM.writeByte(EE_BYTE_RDS_UNDERSCORE, radio.underscore);
   EEPROM.writeByte(EE_BYTE_USBMODE, USBmode);
-  EEPROM.writeByte(EE_BYTE_WIFI, wifi);
+  EEPROM.writeByte(EE_BYTE_WIFI, wifi || (BtMode() && wifiKept));
   EEPROM.writeByte(EE_BYTE_SUBNETCLIENT, subnetclient);
   EEPROM.writeByte(EE_BYTE_SHOWSWMIBAND, showSWMIBand);
   EEPROM.writeByte(EE_BYTE_RDS_FILTER, radio.rds.filter);
@@ -6069,9 +6114,14 @@ void endMenu() {
   EEPROM.writeUInt(EE_UINT16_PICTLOCK, radio.rds.PICTlock);
   EEPROM.commit();
   radio.rds.afreg = (af == 2);
-  Serial.end();
+  AudioSave();
+  AudioUsbCheck();                                                                              // Off in the menu: the normal speed again
+  if (!AudioUsbActive()) Serial.end();
   if (wifi) remoteip = IPAddress (WiFi.localIP()[0], WiFi.localIP()[1], WiFi.localIP()[2], subnetclient);
-  if (USBmode) Serial.begin(19200); else Serial.begin(115200);
+  if (!AudioUsbActive()) {
+    Serial.setTxBufferSize(audioUsb ? 4096 : 0);
+    if (USBmode) Serial.begin(19200); else Serial.begin(115200);
+  }
   Serial.setTimeout(100);                                                                       // readStringUntil() waits at most 100 ms for a line end
 
   leave = true;
@@ -6525,10 +6575,12 @@ int GetNum(void) {
   static uint16_t confirmed = 0;          // last confirmed state, for edge detection
   static unsigned long awaySince[16];     // when each pin left its rest level, 0 = at rest
 
+  Tuner_Lock();                           // Before the lock of Wire, as everywhere: a task that reads the tuner takes them in this order
   Wire.beginTransmission(0x20);
   Wire.write(0x00);
   Wire.endTransmission();
   Wire.requestFrom(0x20, 2);
+  Tuner_Unlock();
   if (Wire.available() != 2) {
     while (Wire.available()) Wire.read();
     return -1;
@@ -7111,6 +7163,7 @@ void RunTouchCalibration() {
   SetupPrompt(348);
   WaitSetupControlsReleased();
   DrawTouchCalibrationScreen();
+  loopBeat = 0;
   tft.calibrateTouch(TouchCalData, PrimaryColor, BackgroundColor, 30);
   EEPROM.writeUInt(EE_UINT16_CALTOUCH1, TouchCalData[0]);
   EEPROM.writeUInt(EE_UINT16_CALTOUCH2, TouchCalData[1]);
@@ -7160,4 +7213,105 @@ void ApplyScreenFlip(byte flipped) {
 #endif
   EEPROM.writeByte(EE_BYTE_DISPLAYFLIP, displayflip);
   EEPROM.commit();
+}
+
+// "~V<n>" on the USB port: what takes the most memory, opened as the keys do it. For tests without anybody at the radio
+extern uint8_t loopLimit;
+uint32_t testMenu = 0;
+void TestView(int what) {
+  switch (what) {
+    case 19:                                                                                    // The packed fonts, to compare with tools/pack_fonts.py
+      for (const uint8_t *font : {FONT16, FONT16_CHS, FONT28, FONT28_CHS}) {
+        const uint32_t start = micros(), crc = FontCheck(font);
+        Serial.printf("~font %08X %lu us %u\n", (unsigned) crc, micros() - start, font[2] << 8 | font[3]);
+        delay(1);
+      }
+      break;
+    case 1:
+      if (menu) break;
+      menuoption = ITEM1;
+      menupage = INDEX;
+      menuitem = 0;
+      PSSprite.unloadFont();
+      if (language == LANGUAGE_CHS) PSSprite.loadFont(FONT16_CHS); else PSSprite.loadFont(FONT16);
+      BuildMenu();
+      freq_in = 0;
+      menu = true;
+      testMenu = millis();                                                                      // Nobody reads the port in a menu: AudioLoop() closes this one
+      break;
+    case 2: if (menu) endMenu(); break;
+    case 3: SpectrumMPXOpen(); break;
+    case 4: SpectrumOpen(); break;
+    case 5: SpectrumClose(); break;
+    case 6: startFMDXScan(); break;
+    case 7: cancelDXScan(); break;
+    case 8: {                                                                                   // The largest logo, all but its last part so that it is not kept
+      const uint16_t size = 32768, segments = (size + 4) / 5;
+      const uint16_t about[] = {0x8005, 0xFF7F, 0x0704, size};
+      RftGroup(about, 1);
+      for (uint16_t i = 0; i < segments - 1; i++) {
+        const uint16_t part[] = {(uint16_t)(0x2500 | i >> 8), (uint16_t)(i << 8 | 0x5A), 0x1234, 0x5678};
+        RftGroup(part, 1);
+      }
+      Serial.printf("~logo %u of %u\n", RftGet().have, RftGet().segments);
+    } break;
+    case 9: RftReset(); break;
+    case 10: {                                                                                  // All the memory there is, for a second
+      void *first = nullptr;
+      uint32_t taken = 0;
+      for (void **p; (p = (void **)heap_caps_malloc(512, MALLOC_CAP_8BIT)); taken++) {
+        *p = first;
+        first = p;
+      }
+      delay(1000);
+      while (first) {
+        void *next = *(void **)first;
+        free(first);
+        first = next;
+      }
+      Serial.printf("~all %u\n", (unsigned)taken * 512);
+    } break;
+    case 17:                                                                                    // The volume of the speaker with the knob, 2 steps up and 2 down
+      if (menu || !BtConnected()) break;
+      volumeUntil = millis() + 1500;
+      for (int8_t i : {-1, -1, 1, 1}) {
+        RotaryClick(i);
+        RotaryTune();
+        Serial.printf("~knob %d %% at %u shown %d\n", BtVolume(), frequency, volumeShown != 0);
+        delay(200);
+      }
+      break;
+    case 16:                                                                                    // The list of Bluetooth, as the keys open it, for 16 s
+      if (menu) break;
+      TestView(1);
+      menupage = AUDIOSETTINGS;
+      menuitem = 9;
+      menuoption = ITEM10;
+      submenu = true;
+      BuildMenu();
+      DoMenu();
+      MenuUpDown(true);
+      MenuUpDown(false);
+      testMenu = millis() + 16000;
+      break;
+    case 11: Serial.printf("~logo shown %d\n", LogoShow()); break;
+    case 12: LogoClose(); break;
+    case 13: loopLimit = 12; break;
+    case 15: ShowConnections(); break;
+    case 14: for (;;) delay(10);                                                                // The guard must end this
+    default:                                                                                    // 20 and up: a mode of SW, not stored
+      if (what >= 40 && what <= 40 + DEMOD_WFM) {                                               // 40 and up: VHF in that mode, not stored
+        radio.demodAIR = what - 40;
+        if (band != BAND_AIR) {
+          band = BAND_AIR;
+          SelectBand();
+        } else {
+          radio.SetFreqAIR(frequency_AIR);
+        }
+        Serial.printf("~vhf %u mode %u\n", frequency_AIR, radio.demodAIR);
+      }
+      if (what < 20 || what > 20 + DEMOD_PSK || band != BAND_SW) break;
+      radio.demod = what - 20;
+      radio.SetFreqAM(frequency_AM);
+  }
 }

@@ -1,4 +1,5 @@
 #include "gui.h"
+#include "audio.h"
 #include "menugraphics.h"
 #include "spectrum.h"
 #include "theme_editor.h"
@@ -10,6 +11,7 @@
 #include "splash.h"
 #include "Tuner_Interface.h"
 #include <WiFi.h>
+#include "bt.h"
 #include <Wire.h>
 #include <EEPROM.h>
 #include <cstring>
@@ -810,6 +812,13 @@ static const char* LongPSLabel() {
   return showlongps ? textUI(31) : textUI(30);
 }
 
+static String VolumeText() {
+  return BtConnected() ? String(BtVolume()) : (VolSet > 0 ? "+" : "") + String(VolSet, DEC);
+}
+static const char *VolumeUnit() {
+  return BtConnected() ? "%" : "dB";
+}
+
 void ShowOneLine(byte position, byte item, bool selected) {
   MenuLineBackground(position, selected);
 
@@ -840,9 +849,9 @@ void ShowOneLine(byte position, byte item, bool selected) {
 
           FullLineSprite.setTextDatum(TR_DATUM);
           FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
-          FullLineSprite.drawString("dB", 298, 2);
+          FullLineSprite.drawString(VolumeUnit(), 298, 2);
           FullLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
-          FullLineSprite.drawString((VolSet > 0 ? "+" : "") + String(VolSet, DEC), 258, 2);
+          FullLineSprite.drawString(VolumeText(), 258, 2);
           break;
 
         case DISPLAYSETTINGS:
@@ -1768,6 +1777,16 @@ void ShowOneLine(byte position, byte item, bool selected) {
           FullLineSprite.drawString(String(amscansens), 298, 2);
           break;
 
+        case AUDIOSETTINGS:
+          FullLineSprite.setTextDatum(TL_DATUM);
+          FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
+          FullLineSprite.drawString("Audio", 6, 2);
+
+          FullLineSprite.setTextDatum(TR_DATUM);
+          FullLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
+          FullLineSprite.drawString(AudioText(), 298, 2);
+          break;
+
         case CONNECTIVITY:
           FullLineSprite.setTextDatum(TL_DATUM);
           FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
@@ -1858,6 +1877,16 @@ void ShowOneLine(byte position, byte item, bool selected) {
           break;
 
 
+        case AUDIOSETTINGS:
+          FullLineSprite.setTextDatum(TL_DATUM);
+          FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
+          FullLineSprite.drawString("Bluetooth", 6, 2);
+
+          FullLineSprite.setTextDatum(TR_DATUM);
+          FullLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
+          FullLineSprite.drawString(BtText(), 298, 2);
+          break;
+
         case CONNECTIVITY:
           FullLineSprite.setTextDatum(TL_DATUM);
           FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
@@ -1924,10 +1953,10 @@ void ShowOneButton(byte item, bool selected) {
 
           PSSprite.setTextDatum(TL_DATUM);
           PSSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
-          PSSprite.drawString("dB", 77, 15);
+          PSSprite.drawString(VolumeUnit(), 77, 15);
           PSSprite.setTextDatum(TR_DATUM);
           PSSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
-          PSSprite.drawString((VolSet > 0 ? "+" : "") + String(VolSet, DEC), 73, 15);
+          PSSprite.drawString(VolumeText(), 73, 15);
           break;
 
         case DISPLAYSETTINGS:
@@ -2867,6 +2896,15 @@ void ShowOneButton(byte item, bool selected) {
           PSSprite.drawString(String(amscansens), 75, 15);
           break;
 
+        case AUDIOSETTINGS:
+          PSSprite.setTextDatum(TC_DATUM);
+          PSSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
+          PSSprite.drawString("Audio", 75, 1);
+
+          PSSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
+          PSSprite.drawString(AudioText(), 75, 15);
+          break;
+
         case CONNECTIVITY:
           PSSprite.setTextDatum(TC_DATUM);
           PSSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
@@ -2950,6 +2988,15 @@ void ShowOneButton(byte item, bool selected) {
 
           PSSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
           PSSprite.drawString(String(fmscansens), 75, 15);
+          break;
+
+        case AUDIOSETTINGS:
+          PSSprite.setTextDatum(TC_DATUM);
+          PSSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
+          PSSprite.drawString("Bluetooth", 75, 1);
+
+          PSSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
+          PSSprite.drawString(BtText(), 75, 15);
           break;
 
         case CONNECTIVITY:
@@ -3540,6 +3587,7 @@ static bool CueMenuValue(byte previousAudiofeedback) {
         case ITEM3: return CueMenuChoice(audiomode, 2);  // Stereo, MPX
         case ITEM7: return CueMenuChoice(fmdeemphasis, DEEMPHASIS_COUNT);
         case ITEM8: return CueMenuToggle(pisquelch);
+        case ITEM9: return CueMenuChoice(AudioOutput(), AUDIO_OUTPUTS);
       }
       break;
     case DISPLAYSETTINGS:
@@ -3621,6 +3669,18 @@ static bool CueMenuValue(byte previousAudiofeedback) {
 static void StepEdge(unsigned int &edge, bool up, unsigned int low, unsigned int high) {
   if (up) edge = edge >= high ? low : edge + 1;
   else edge = edge <= low ? high : max(edge - 10, low);
+}
+
+// Also from AudioLoop(), when another device shows up
+void ShowBtList() {
+  switch (ThemeBase()) {
+    case 7: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground_wo); break;
+    default: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground); break;
+  }
+  OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
+  OneBigLineSprite.setTextDatum(TC_DATUM);
+  OneBigLineSprite.drawString(BtListText(), 135, 0);
+  OneBigLineSprite.pushSprite(24, 118);
 }
 
 void MenuUpDown(bool dir) {
@@ -3805,7 +3865,8 @@ void MenuUpDown(bool dir) {
       case AUDIOSETTINGS:
         switch (menuoption) {
           case ITEM1:
-            if (dir) {
+            if (BtConnected()) BtVolumeStep(dir);                                               // What plays gets it, not the radio
+            else if (dir) {
               VolSet++;
               if (VolSet > VOL_MAX) VolSet = VOL_MAX;
             } else {
@@ -3815,12 +3876,12 @@ void MenuUpDown(bool dir) {
 
             OneBigLineSprite.setTextDatum(TL_DATUM);
             OneBigLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
-            OneBigLineSprite.drawString("dB", 155, 0);
+            OneBigLineSprite.drawString(VolumeUnit(), 155, 0);
             OneBigLineSprite.setTextDatum(TR_DATUM);
             OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
-            OneBigLineSprite.drawString((VolSet > 0 ? "+" : "") + String(VolSet, DEC), 135, 0);
+            OneBigLineSprite.drawString(VolumeText(), 135, 0);
             OneBigLineSprite.pushSprite(24, 118);
-            radio.setVolume(VolSet);
+            if (!BtConnected()) radio.setVolume(VolSet);
             break;
 
           case ITEM2:
@@ -3927,6 +3988,18 @@ void MenuUpDown(bool dir) {
 
             OneBigLineSprite.drawString((pisquelch ? textUI(31) : textUI(30)), 135, 0);
             OneBigLineSprite.pushSprite(24, 118);
+            break;
+
+          case ITEM9:
+            AudioChoose((AudioOutput() + (dir ? 1 : AUDIO_OUTPUTS - 1)) % AUDIO_OUTPUTS);
+
+            OneBigLineSprite.drawString(AudioText(), 135, 0);
+            OneBigLineSprite.pushSprite(24, 118);
+            break;
+
+          case ITEM10:
+            BtListTurn(dir);
+            ShowBtList();
             break;
         }
         break;
@@ -4870,6 +4943,11 @@ void DoMenu() {
     return;
   }
 
+  if (!menuopen && BtMode() && menupage == CONNECTIVITY && menuoption == ITEM3) {                   // There is no room for Wi-Fi now: first another output for the sound
+    cueError();
+    return;
+  }
+
   if (!menuopen) {
     cueOpen();
     if (menupage != INDEX) {
@@ -5034,12 +5112,12 @@ void DoMenu() {
 
             OneBigLineSprite.setTextDatum(TL_DATUM);
             OneBigLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
-            OneBigLineSprite.drawString("dB", 155, 0);
+            OneBigLineSprite.drawString(VolumeUnit(), 155, 0);
             OneBigLineSprite.setTextDatum(TR_DATUM);
             OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
-            OneBigLineSprite.drawString((VolSet > 0 ? "+" : "") + String(VolSet, DEC), 135, 0);
+            OneBigLineSprite.drawString(VolumeText(), 135, 0);
             OneBigLineSprite.pushSprite(24, 118);
-            radio.setVolume(VolSet);
+            if (!BtConnected()) radio.setVolume(VolSet);
             break;
 
           case ITEM2:
@@ -5109,6 +5187,19 @@ void DoMenu() {
 
             OneBigLineSprite.drawString((pisquelch ? textUI(31) : textUI(30)), 135, 0);
             OneBigLineSprite.pushSprite(24, 118);
+            break;
+
+          case ITEM9:
+            Infoboxprint("Audio");
+
+            OneBigLineSprite.drawString(AudioText(), 135, 0);
+            OneBigLineSprite.pushSprite(24, 118);
+            break;
+
+          case ITEM10:
+            Infoboxprint("Bluetooth");
+            BtList(true);
+            ShowBtList();
             break;
         }
         break;
@@ -5893,6 +5984,7 @@ void DoMenu() {
     if (menupage == CONNECTIVITY && menuoption == ITEM2) {
       tryWiFi();
     }
+    if (menupage == AUDIOSETTINGS && menuoption == ITEM10) BtListTake();
 
     if (menupage == DISPLAYSETTINGS && menuoption == ITEM9 && ThemeMenuClose()) {             // The theme list ended on the editor
       menuopen = false;

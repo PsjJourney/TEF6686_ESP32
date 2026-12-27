@@ -1,4 +1,7 @@
 #include "comms.h"
+#include "bridge.h"
+#include "audio.h"
+#include "bt.h"
 #include "constants.h"
 #include <EEPROM.h>
 #include <ESPmDNS.h>
@@ -96,7 +99,8 @@ void Communication() {
       if (packetSize > 0) {
         char packetBuffer[256];             // Longer datagrams are truncated
         if (packetSize > (int)sizeof(packetBuffer) - 1) packetSize = sizeof(packetBuffer) - 1;
-        Udp.read(packetBuffer, packetSize);
+        packetSize = max(0, Udp.read(packetBuffer, packetSize));
+        Udp.clear();                        // Without this the rest of a long one blocked every later datagram
         packetBuffer[packetSize] = '\0';
 
         String packet = String(packetBuffer);
@@ -319,6 +323,9 @@ void Communication() {
       if (data_str.indexOf("?F") != -1 || data_str.indexOf("*F") != -1) {
         RDSSPYUSB = true;
         RDSSPYTCP = false;
+      } else if (data_str.charAt(0) == '~') {
+        data_str.trim();
+        if (data_str.length() > 1) AudioUsbCommand(data_str.c_str() + 1); else TunerBridge();
       } else if (data_str.charAt(0) == 'x') {
         radio.setFMABandw();
         if (band != BAND_FM) {
@@ -482,6 +489,7 @@ void Communication() {
 
     if (RDSSPYUSB && Serial.available()) {
       String data_str = Serial.readStringUntil('\n');
+      if (data_str.charAt(0) == '~') AudioUsbCommand(data_str.c_str() + 1);
       int symPos = data_str.indexOf("*F");
       if (symPos >= 5) {
         String freq = data_str.substring(0, symPos);
@@ -507,8 +515,10 @@ void Communication() {
   }
 }
 
+static bool fromNetwork = false;                                                                  // Where the line in buff came from
 void XDRGTKRoutine() {
   if (XDRGTKUSB) {
+    fromNetwork = false;
     while (Serial.available() > 0) {
       char c = Serial.read();
       if (buff_pos < 16 && c != '\n') {
@@ -523,6 +533,7 @@ void XDRGTKRoutine() {
   }
 
   if (XDRGTKTCP && RemoteClient.available() > 0) {
+    fromNetwork = true;
     while (RemoteClient.available() > 0) {
       char c = RemoteClient.read();
       if (buff_pos < 16 && c != '\n') {
@@ -539,6 +550,10 @@ void XDRGTKRoutine() {
   if (XDRGTKdata) {
     switch (buff[0])
     {
+      case '~':
+        if (!fromNetwork) AudioUsbCommand(buff + 1);                                            // Only by the cable: it can also write the firmware
+        break;
+
       case 'A':
         int AGC;
         AGC = atol(buff + 1);
@@ -1184,7 +1199,7 @@ static void wifiStopServices() {
 
 void tryWiFi() {
   ResetBatteryIndicator();                                                                      // The corner shows Wi-Fi or the battery
-  if (!wifi) {
+  if (!wifi || BtMode()) {
     _wifiConnState = 0;
     if (_wifiServicesUp) wifiStopServices();
     WiFi.mode(WIFI_OFF);
@@ -1221,7 +1236,7 @@ void wifiPoll() {
     NTPupdate();
   }
 
-  if (!wifi) return;
+  if (!wifi || BtMode()) return;
 
   if (_wifiConnState == 1) {
     if (WiFi.status() == WL_CONNECTED) {

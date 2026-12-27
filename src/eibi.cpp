@@ -489,6 +489,7 @@ static void copyHeaderField(const char *line, const char *key, char *out, size_t
 }
 
 bool EibiDownload(void (*progress)(byte percent)) {
+  loopBeat = 0;                                                     // See audio.cpp: this may take long
   eibiError = 0;
   eibiDetail = "heap " + String(ESP.getFreeHeap() / 1024) + "/" + String(ESP.getMaxAllocHeap() / 1024) + " KB";
   if (WiFi.status() != WL_CONNECTED) { eibiError = 1; return false; }
