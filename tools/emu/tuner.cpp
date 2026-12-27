@@ -81,7 +81,22 @@ static void Command(const uint8_t *d, size_t n) {
   }
 }
 
+#ifdef ATTAKY                                                        // Its keys (AW9523), touch panel (FT6636, never touched) and fuel gauge (INA219, 4 V) on the other bus
+static void ScreenShow();
+static uint32_t heldUntil[208];
+static uint8_t mainRegister = 0;
+static bool MainBus(uint16_t to) { return to == ATTAKY_AW9523_ADDR || to == ATTAKY_FT6636_ADDR || to == ATTAKY_INA219_ADDR; }
+#else
+static uint32_t heldUntil[40];
+#endif
+
 extern "C" esp_err_t EmuWrite(uint8_t bus, uint16_t to, const uint8_t *d, size_t n, uint32_t ms) {
+#ifdef ATTAKY
+  if (bus == 1 && MainBus(to)) {
+    if (n) mainRegister = d[0];
+    return ESP_OK;
+  }
+#endif
   if (to != 0x64) return ESP_FAIL;
   writes++;
   if (n) {
@@ -118,6 +133,19 @@ static uint16_t Cell(uint16_t address, uint8_t noise) {
 
 extern "C" esp_err_t EmuRead(uint8_t bus, uint16_t to, uint8_t *a, size_t n, uint32_t ms, size_t *got) {
   *got = 0;
+#ifdef ATTAKY
+  if (bus == 1 && MainBus(to)) {
+    memset(a, 0, n);
+    if (to == ATTAKY_AW9523_ADDR && mainRegister == 0) {
+      ScreenShow();
+      a[0] = 0xFF;
+      for (uint8_t i = 0; i < 8; i++) if ((int32_t)(heldUntil[ATTAKY_BUTTON + i] - millis()) > 0) a[0] &= ~(1 << i);
+    }
+    if (to == ATTAKY_INA219_ADDR && n == 2) a[0] = 1000 >> 5, a[1] = (uint8_t)(1000 << 3);
+    *got = n;
+    return ESP_OK;
+  }
+#endif
   if (to != 0x64) return ESP_FAIL;
   reads++;
   delayMicroseconds((n + 1) * 45 / 2);
@@ -168,6 +196,15 @@ extern "C" esp_err_t EmuWriteRead(uint8_t bus, uint16_t to, const uint8_t *out, 
 
 // ---------------------------------------------------------------- The display: in a build with EMU_FLAGS=-DEMU_SCREEN what the library sends goes to the file "screen"
 #include <soc/spi_reg.h>
+#ifdef ATTAKY
+#define SPI_MOSI_DLEN_REG SPI_MS_DLEN_REG
+uint32_t EmuRegs[64];                                                // See screen.py
+#undef REG_SPI_BASE
+#define REG_SPI_BASE(i) ((uint32_t)EmuRegs)
+#define EMU_KEYS 47                                                  // Pins that nothing uses
+#else
+#define EMU_KEYS 9
+#endif
 int EmuCommand = 0;                                                  // The D/C line, set by the library (screen.py)
 static uint32_t screenBytes = 0;
 
@@ -188,6 +225,14 @@ static void ScreenFlush() {
   outUsed = 0;
 }
 
+static void ScreenShow() {                                          // Whoever waits for a button does not come back to loop(): the last characters stayed here
+  static uint32_t at = 0;
+  if (outUsed && millis() - at > 20) {
+    at = millis();
+    ScreenFlush();
+  }
+}
+
 extern "C" void EmuSpi() {
   const uint32_t n = ((READ_PERI_REG(SPI_MOSI_DLEN_REG(3)) & 0xFFFFFF) + 1) / 8;
   screenBytes += n;
@@ -203,9 +248,9 @@ extern "C" void EmuSpi() {
 }
 
 // ---------------------------------------------------------------- Buttons and battery. The second serial port takes "<pin> <ms>": hold that button; "r <clicks>": the knob
-static uint32_t heldUntil[40];
 extern "C" int __wrap_digitalRead(uint8_t pin) {
-  return pin < 40 && (int32_t)(heldUntil[pin] - millis()) > 0 ? LOW : HIGH;
+  ScreenShow();
+  return pin < sizeof(heldUntil) / 4 && (int32_t)(heldUntil[pin] - millis()) > 0 ? LOW : HIGH;
 }
 extern "C" uint16_t __wrap_analogRead(uint8_t pin) { return 2200; }
 extern "C" uint32_t __wrap_analogReadMilliVolts(uint8_t pin) { return 1900; }
@@ -219,7 +264,7 @@ static void Keys() {
   static bool open = false;
   if (!open) {
     open = true;
-    Serial1.begin(115200, SERIAL_8N1, 9, 10);
+    Serial1.begin(115200, SERIAL_8N1, EMU_KEYS, EMU_KEYS + 1);
   }
   while (Serial1.available()) {
     const char c = Serial1.read();
@@ -249,7 +294,7 @@ static void Keys() {
     } else if (line[0] == 'r') {
       rotaryclicks = atoi(line + 1);
       rotary = rotaryclicks > 0 ? 1 : -1;
-    } else if (sscanf(line, "%d %d", &a, &b) == 2 && a >= 0 && a < 40) heldUntil[a] = millis() + b;
+    } else if (sscanf(line, "%d %d", &a, &b) == 2 && a >= 0 && a < (int)(sizeof(heldUntil) / 4)) heldUntil[a] = millis() + b;
   }
 }
 

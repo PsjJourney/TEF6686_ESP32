@@ -4,6 +4,7 @@
 #include "bt.h"
 #include "update.h"
 #include <Arduino.h>
+#if CONFIG_IDF_TARGET_ESP32
 #include <WiFi.h>
 #include <esp_flash.h>
 #include <esp_flash_internal.h>
@@ -120,3 +121,6 @@ void UpdateOverUsb(const char *arguments) {
   REG_WRITE(RTC_CNTL_WDTCONFIG0_REG, RTC_CNTL_WDT_EN | 4 << RTC_CNTL_WDT_STG0_S | 7 << RTC_CNTL_WDT_SYS_RESET_LENGTH_S | 7 << RTC_CNTL_WDT_CPU_RESET_LENGTH_S);
   Work();
 }
+#else                                                               // Another chip has other watchdogs and another flash layout: esptool does it there
+void UpdateOverUsb(const char *) { Serial.print("~U no\n"); }
+#endif

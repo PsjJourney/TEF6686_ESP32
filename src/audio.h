@@ -64,6 +64,6 @@ String AudioText();
 #ifdef CONFIG_IDF_TARGET_ESP32
 static const uint8_t AUDIO_OUTPUTS = 4;
 #else
-static const uint8_t AUDIO_OUTPUTS = 3;
+static const uint8_t AUDIO_OUTPUTS = 1;                              // Only off: the sound drives the I2C controller of the plain ESP32 by itself
 #endif
 #endif

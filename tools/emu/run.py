@@ -1,9 +1,9 @@
 """The whole firmware in the emulator of Espressif (QEMU), with a tuner in software. No radio needed.
 
-    pio run -e emu
+    pio run -e emu            (or -e emu_attaky, and then "attaky" at the end of the line below)
     python tools/emu/run.py <path of qemu-system-xtensa> <seconds> ["<time>:<line for the USB port>" ...] [prof]
 
-"<time>:@<pin> <ms>" holds a button, "<time>:@r <clicks>" turns the knob, "<time>:!<file>" writes the screen (240 x 320 x 2 bytes RGB565, for compare.py;
+"<time>:@<pin> <ms>" holds a button (Attaky: 200 + the number of the key in src/attaky.h), "<time>:@r <clicks>" turns the knob, "<time>:!<file>" writes the screen (240 x 320 x 2 bytes RGB565, for compare.py;
 needs EMU_FLAGS=-DEMU_SCREEN at the build).
 
 The emulator counts 4 ns for every instruction, so the times are the same on every computer. They tell how much work there is, not what it takes on a
@@ -12,22 +12,22 @@ import socket, sys, subprocess, time, threading, re, collections, glob, os, shut
 qemu, seconds = sys.argv[1], float(sys.argv[2])
 lines = [l for a in sys.argv[3:] for l in (open(a[1:], encoding="utf8").read().split("\n") if a[0] == "+" else [a]) if ":" in l]   # "+<file>": more of them
 script = sorted((float(a.split(":", 1)[0]), a.split(":", 1)[1]) for a in lines)
-folder = ".pio/build/emu/"
-flash = bytearray(b"\xff" * 0x400000)
-for at, name in ((0x1000, "bootloader"), (0x8000, "partitions"), (0x10000, "firmware")):
+s3 = "attaky" in sys.argv
+folder = ".pio/build/emu_attaky/" if s3 else ".pio/build/emu/"
+flash = bytearray(b"\xff" * (0x1000000 if s3 else 0x400000))
+for at, name in ((0 if s3 else 0x1000, "bootloader"), (0x8000, "partitions"), (0x10000, "firmware")):
     data = open(folder + name + ".bin", "rb").read()
     flash[at:at + len(data)] = data
 port = 45000 + os.getpid() % 9000
 run = os.path.abspath(folder + "run%d" % port) + "/"; os.makedirs(run, exist_ok=True)
 open(run + "screen", "wb").close()
 image = run + "flash.img"                                 # Settings and files stay from one run to the next, unless "new" is given
-kept = ".pio/emu_flash.img"
+kept = ".pio/emu_flash_attaky.img" if s3 else ".pio/emu_flash.img"
 if os.path.exists(kept) and "new" not in sys.argv:
     old = open(kept, "rb").read()
-    flash[0x9000:0xD000] = old[0x9000:0xD000]
-    flash[0x3C0000:] = old[0x3C0000:]
+    for a, b in ((0x9000, 0x10000), (0x420000, 0x520000)) if s3 else ((0x9000, 0xD000), (0x3C0000, 0x400000)): flash[a:b] = old[a:b]
 open(image, "wb").write(flash)
-p = subprocess.Popen([qemu, "-nographic", "-M", "esp32", "-m", "4M", "-drive", f"file={image},if=mtd,format=raw", "-global", "driver=timer.esp32.timg,property=wdt_disable,value=true",
+p = subprocess.Popen([qemu, "-nographic", *(["-M", "esp32s3"] if s3 else ["-M", "esp32", "-m", "4M"]), "-drive", f"file={image},if=mtd,format=raw", "-global", f"driver=timer.{'esp32s3' if s3 else 'esp32'}.timg,property=wdt_disable,value=true",
                       *(["-icount", "shift=2,align=off,sleep=on"] if "count" in sys.argv else []), "-serial", "stdio", "-serial", "tcp:127.0.0.1:%d,server,nowait" % port, "-monitor", "none", "-semihosting"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=run)
 start, lines, pcs, keys = time.time(), [], [], None
 

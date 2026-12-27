@@ -62,7 +62,9 @@ static volatile uint32_t holeCount = 0, tookAt = 0, resumedAt = 0, lastPause = 0
 
 static bool nine = false;                                            // The patch with 9 bits. It takes the register where we read from as the request
 
+#if CONFIG_IDF_TARGET_ESP32                                          // Another chip has another I2C controller: no sound there, see the #else
 static const uint32_t FINISHED = I2C_TRANS_COMPLETE_INT_RAW_M | I2C_ACK_ERR_INT_RAW_M | I2C_TIME_OUT_INT_RAW_M | I2C_ARBITRATION_LOST_INT_RAW_M;
+#endif
 
 // The reading goes on while the radio writes to its flash (36 ms, a while after a change of station). Nothing in the flash can be used then,
 // so what the interrupt needs is in the memory: no micros(), no tables, and Restart() waits for Tick(), which has to wait too
@@ -78,6 +80,7 @@ static inline __attribute__((always_inline)) int32_t Behind() {
   return (int32_t)((Now() - refTime) * 16 / blockTime) - (int32_t)(want - refWant);
 }
 
+#if CONFIG_IDF_TARGET_ESP32
 static void IRAM_ATTR Launch() {
   // The number of the block for the next time, then the block that was asked for the last time
   uint8_t tx[5] = {(uint8_t)(tefAddress << 1)}, n = 1;
@@ -381,6 +384,11 @@ void AudioBusStop() {
   periph_module_disable(PERIPH_I2C1_MODULE);
 }
 
+#else
+bool AudioBusStart(bool) { return false; }
+void AudioBusStop() {}
+#endif
+
 static uint32_t pausedAt = 0, pauses = 0, pausedTime = 0, longest = 0;   // What the other commands take, us
 
 // Before a command: the tuner keeps 28 blocks (5.3 ms), and the longest group of commands takes 4 ms. So first read what is there, or
@@ -404,6 +412,7 @@ uint32_t AudioBusSince() {
   return micros() - startedAt;
 }
 
+#if CONFIG_IDF_TARGET_ESP32
 // The patch with 9 bits looks at the last register that was written, and the tuner loses a command when that happens at the wrong time
 // (1 out of 5, so the level jumped). Register 07 says when it must not
 static void Rest(bool on) {
@@ -541,6 +550,12 @@ void AudioBusResume() {
   if (!wait_) Launch();
   portEXIT_CRITICAL(&busLock);
 }
+
+#else
+void AudioBusPause() {}
+void AudioBusResume() {}
+bool AudioBusTransfer(const uint8_t *, uint8_t, uint8_t *, uint8_t, uint8_t) { return false; }
+#endif
 
 // Only without listeners
 void AudioBusFree() {
@@ -767,7 +782,7 @@ void AudioSave() {
 }
 
 bool AudioWanted() {
-  return TEF == 102 && (audioWifi || audioUsb || BtMode());
+  return AUDIO_OUTPUTS > 1 && TEF == 102 && (audioWifi || audioUsb || BtMode());
 }
 
 // 48 kHz out of 42187.5 (times 256 / 225) or 40625 Hz (times 384 / 325), by a filter that also drops what is above

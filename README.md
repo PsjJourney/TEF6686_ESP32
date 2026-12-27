@@ -1,5 +1,7 @@
-# TEF6686_ESP32 SuperOmega
-Modified version of [PE5PVB/TEF6686_ESP32](https://github.com/PE5PVB/TEF6686_ESP32) v3.0.0, since December 2026. Made for and tested on the DeepElec DP-666 (TEF6686 V102), without any change to the hardware.
+# TEF6686_ESP32 SuperOmega v1.0
+Modified version of [PE5PVB/TEF6686_ESP32](https://github.com/PE5PVB/TEF6686_ESP32) v3.0.0 by [superbar13](https://github.com/superbar13), since December 2026. The original firmware is by PE5PVB and its contributors. Made for and tested on the DeepElec DP-666 (TEF6686 V102), without any change to the hardware.
+
+Two version numbers: `VERSION` is that of the original it starts from, `MOD_VERSION` (`src/constants.h`) that of the changes. The start screen shows both.
 
 ### What it adds to the original
 - **Sound without cables or soldering**, one way at a time (Menu > Audio): Wi-Fi (web page, WAV and RTSP in real time), USB, or Bluetooth to a speaker or headphones. On all bands and in all modes: FM, OIRT stereo, LW, MW, SW, VHF, SAM, SSB, NFM, CW, RTTY, PSK.
@@ -14,7 +16,7 @@ Modified version of [PE5PVB/TEF6686_ESP32](https://github.com/PE5PVB/TEF6686_ESP
 ### Compared with the original v3.0.0
 | | Original | SuperOmega |
 |---|---|---|
-| Storage used | 3 761 308 bytes (97.3 %) | **2 790 837 bytes (72.2 %)**, sound included |
+| Storage used | 3 761 308 bytes (97.3 %) | **2 790 857 bytes (72.2 %)**, sound included |
 | Static memory | 84 100 bytes | 93 244 bytes (sound included) |
 | Free memory while running, emulator | 93.3 kB | **115 kB** |
 | Commands to the tuner, emulator | 604 a second | **204 a second** |
@@ -38,8 +40,8 @@ Same pictures on every screen, compared pixel by pixel in the emulator. The runn
 
 ### For developers
 - `tools/pack_fonts.py`, `pack_pictures.py`, `pack_stations.py` and `pack_language.py` make the packed tables. Change the texts in `src/language.h`, then run `pack_language.py`.
-- `tools/emu/`: runs the firmware in Espressif's QEMU with a tuner made in software (`pio run -e emu`, `run.py`), and compares every screen of two versions (`tour.py`). Set `EMU_FLAGS=-DEMU_SCREEN` for every build, also `esp32`: PlatformIO throws the other builds away when it changes.
-- The `attaky` build does not compile in this fork: the sound is written for the ESP32 only.
+- `tools/emu/`: runs the firmware in Espressif's QEMU with a tuner made in software (`pio run -e emu`, `run.py`; `emu_attaky` for the Attaky), and compares every screen of two versions (`tour.py`). Set `EMU_FLAGS=-DEMU_SCREEN` for every build, also `esp32`: PlatformIO throws the other builds away when it changes.
+- `attaky` (ESP32-S3) builds again, with everything but the sound and the update over the cable: those drive parts of the plain ESP32 by themselves. Tested in the emulator only, on no radio: every screen compared with the original.
 
 Make a backup of the radio before the first installation. Same license as the original: GNU GPL v3.
 

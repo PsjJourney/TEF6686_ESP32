@@ -1,10 +1,11 @@
 """Every page of the menu and the other screens, in two versions side by side, to see that they look the same:
     python tools/emu/tour.py <qemu> <folder of the other version> [names]
-Both built with EMU_FLAGS=-DEMU_SCREEN, and started once with "new" for 24 seconds."""
+Both built with EMU_FLAGS=-DEMU_SCREEN, and started once with "new" for 24 seconds. "attaky" among the names: that model."""
 import os, shutil, subprocess, sys, time
 import numpy as np
 qemu, other = sys.argv[1:3]
-MODE, BAND, BW, KNOB = 26, 4, 25, 39
+s3 = ["attaky"] * ("attaky" in sys.argv)
+MODE, BAND, BW, KNOB = (205, 206, 38, 202) if s3 else (26, 4, 25, 39)
 
 def play(name, steps, at=14.0):
     """steps: (what, seconds after it, picture)"""
@@ -41,7 +42,7 @@ tours["lost"] = [("", 14, False), (f"@{BAND} 1300", 4, True), ("T100000", 6, Tru
 tours["bwlong"] = [("", 3, True), (f"@{BAND} 60", 1.5, True), (f"@{BW} 1300", 2, True), (f"@{MODE} 60", 1, True), ("", 2, True), ("", 3, True)]
 tours["bwlong2"] = [("", 3, True)] + [(f"@{BAND} 60", 1.5, True)] * 4 + [(f"@{KNOB} 60", 1, True), (f"@{BW} 1300", 2, True), (f"@{MODE} 60", 1, True), ("", 2, True), ("", 3, True)]
 tours["leave"] = [("", 8, True), (f"@{MODE} 1150", 1.7, True), ("@r -1", 0.25, False), ("@r -1", 0.25, False), (f"@{KNOB} 60", 0.8, True), (f"@{MODE} 60", 0.7, True), (f"@{MODE} 60", 0.3, True)] + [("", 0.3, True)] * 12 + [("", 3, True)] * 3
-names = sys.argv[3:] or list(tours)
+names = [n for n in sys.argv[3:] if n != "attaky"] or list(tours)
 runs = []
 for name in names:
     while sum(p.poll() is None for _, _, p in runs) > 6: time.sleep(0.2)                       # With more at once they no longer keep step
@@ -49,7 +50,7 @@ for name in names:
         shots = os.path.abspath(home + "/.pio/tour/" + name); shutil.rmtree(shots, ignore_errors=True); os.makedirs(shots)
         lines, end = play(name, tours[name]); script = shots + "/script"
         open(script, "w").write("\n".join(lines).replace("{}", shots.replace("\\", "/")))
-        runs.append((name, shots, subprocess.Popen([sys.executable, "-u", "tools/emu/run.py", qemu, str(end + 1), "once", "+" + script], cwd=home, stdout=open(shots + "/log.txt", "w"), stderr=subprocess.STDOUT)))
+        runs.append((name, shots, subprocess.Popen([sys.executable, "-u", "tools/emu/run.py", qemu, str(end + 1), "once", *s3, "+" + script], cwd=home, stdout=open(shots + "/log.txt", "w"), stderr=subprocess.STDOUT)))
 for _, _, p in runs: p.wait()
 bad = 0
 for (name, a, _), (_, b, _) in zip(runs[::2], runs[1::2]):

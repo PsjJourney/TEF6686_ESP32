@@ -6268,8 +6268,9 @@ static void CueSetupValue() {
   const byte count = SetupValueCount();
   if (count == 2) cueOnOff(setupValue); else cuePosition(setupValue, count);
 }
-// Contributors as on GitHub (the list of the repository, by number of commits), after the names that were here before
+// This fork first, then the contributors as on GitHub (the list of the repository, by number of commits), after the names that were here before
 static const char *const contributors[] = {
+  MOD_AUTHOR " (" MOD_VERSION ")",
   "ohmytime", "HyperDX", "MCelliotG", "andimik", "DXHR05", "NoobishSVK", "yo2ldk", "Justin_Peng(Portable)", "Overland DX",
   "elektronik232", "KOTYA8", "mrwish7", "lxsxl", "leryfm", "marsel90-1", "lawendel", "KB8U",
   "kazek", "flyoob", "jayyysmith1103", "dxsphere", "asherrf", "DitraXp", "AmateurAudioDude", "djgraco", "Chuterix", "kkonradpl",
@@ -6315,7 +6316,7 @@ static void ShowAbout() {
   tft.drawRoundRect(10, 6, 300, 230, 5, ActiveColor);
   tft.fillRoundRect(12, 8, 296, 226, 5, BackgroundColor);
   tftPrint(ACENTER, textUI(71), 155, 13, ActiveColor, ActiveColorSmooth, 28);
-  tftPrint(ACENTER, "PE5PVB", 155, 38, PrimaryColor, PrimaryColorSmooth, 16);
+  tftPrint(ACENTER, "PE5PVB + " MOD_AUTHOR, 155, 38, PrimaryColor, PrimaryColorSmooth, 16);
   SplashFinalFrame(148);
   tftPrint(ACENTER, "github.com/PE5PVB/TEF6686_ESP32", 155, 215, ActiveColor, ActiveColorSmooth, 16);
   if (hardwaremodel == PORTABLE_TOUCH_ILI9341) {

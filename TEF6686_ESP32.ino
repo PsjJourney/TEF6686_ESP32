@@ -232,7 +232,7 @@ byte amcodectcount;
 byte amgain;
 byte HighCutLevel;
 byte HighCutOffset;
-byte items[11] = {10, 10, 10, 10, 10, 10, 10, 10, 10, 9, 7};  // the Device page count is set by BuildMenu()
+byte items[11] = {10, 10, AUDIO_OUTPUTS > 1 ? 10 : 8, 10, 10, 10, 10, 10, 10, 9, 7};  // the Device page count is set by BuildMenu()
 byte iMSEQ;
 byte iMSset;
 byte language;
@@ -944,7 +944,7 @@ void setup() {
 
   tft.fillScreen(BackgroundColor);
   tftPrint(ACENTER, textUI(8), 160, 3, PrimaryColor, PrimaryColorSmooth, 28);
-  tftPrint(ACENTER, "Software " + String(VERSION), 160, 152, PrimaryColor, PrimaryColorSmooth, 16);
+  tftPrint(ACENTER, "PE5PVB " VERSION " + " MOD_VERSION " by " MOD_AUTHOR, 160, 152, PrimaryColor, PrimaryColorSmooth, 16);
 
   tft.fillRect(136, 230, 16, 6, GreyoutColor);
   tft.fillRect(168, 230, 16, 6, GreyoutColor);

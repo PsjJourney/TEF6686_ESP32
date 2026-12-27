@@ -1,13 +1,14 @@
 # See src/room.cpp and the end of the I2C part of src/audio.cpp
 Import("env")
+plain = env.BoardConfig().get("build.mcu", "esp32") == "esp32"
 env.Append(LINKFLAGS=["-Wl,--wrap=" + f for f in
-                      ("malloc", "calloc", "realloc", "esp_wifi_init", "i2cWrite", "i2cRead", "i2cWriteReadNonStop", "i2cSetClock")])
+                      ["malloc", "calloc", "realloc", "esp_wifi_init"] + (["i2cWrite", "i2cRead", "i2cWriteReadNonStop", "i2cSetClock"] if plain else [])])
 
 # Bluetooth (src/bt.cpp) needs 34 kB of the memory for code. There is room when the parts of the C library that Espressif keeps there for
 # chips with PSRAM go to the flash, except what is used while the flash is written. Its own code comes last, in one piece: without
 # Bluetooth BtBoot() gives that to the heap
 import os, re
-if env.BoardConfig().get("build.mcu", "esp32") == "esp32":
+if plain:
     libs = os.path.join(env.PioPlatform().get_package_dir("framework-arduinoespressif32-libs"), "esp32", "ld", "sections.ld")
     text = open(libs, encoding="utf8").read()
     move = ("asctime asctime_r atoi atol close creat ctime ctime_r environ fclose fflush findfp fputwc fvwrite fwalk fwrite getenv_r gettzinfo gmtime "
