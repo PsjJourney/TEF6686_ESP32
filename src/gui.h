@@ -331,4 +331,25 @@ extern void ApplyArsDisplay(bool ars);
 extern void RunTouchCalibration();
 extern void WaitSetupControlsReleased();
 extern void DefaultSettings();
+// SSB / digital-mode helpers for the built-in browser remote
+extern bool finestep;
+extern bool agcFast;
+extern bool rttyReverse;
+extern byte rttyMode;
+extern void RetuneAM();
+extern void CWZeroBeat();
+bool WebRemoteValidDemod(byte mode);
+bool WebRemoteSetDemod(byte mode);
+bool WebRemoteSetBWAM(byte choice);
+bool WebRemoteTuneAM(unsigned int kHz, byte fine);
+bool WebRemoteSetRTTYMode(byte mode);
+String WebRemoteBWChoices();
+extern bool SSBActive();
+extern bool CWActive();
+extern bool PSKActive();
+extern bool TextActive();
+extern bool TextShown();
+extern bool FineActive();
+extern bool AirFineMode();
+extern bool TenHzActive();
 #endif

@@ -561,3 +561,18 @@ void CWDecode() {
     showDetails(mode == 2 ? rttyDetails(ms) : mode == 3 ? pskDetails(ms) : cwDetails(ms));
   }
 }
+
+String CWDecodedText() {
+  if (!TextShown()) return "";
+  String out;
+  for (byte i = 0; i < CW_LINES; i++) {
+    if (!text[i][0]) continue;
+    if (out.length()) out += '\n';
+    out += text[i];
+  }
+  return out;
+}
+
+String CWDetailsText() {
+  return TextShown() ? details : "";
+}

@@ -65,7 +65,7 @@ byte &BWsetOfBand();
 extern byte subnetclient;
 extern byte TEF;
 extern byte tunemode;
-extern char buff[17];
+extern char buff[48];
 extern int ActiveColor;
 extern int ActiveColorSmooth;
 extern int BackgroundColor;
@@ -122,6 +122,8 @@ extern WebServer webserver;
 
 void Communication();
 void XDRGTKRoutine();
+bool WebRemoteCommand(const String &cmd);
+bool WebRemoteMPX();
 void passwordcrypt();
 void tryWiFi();
 void wifiPoll();

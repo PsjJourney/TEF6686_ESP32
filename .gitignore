@@ -1,0 +1,6 @@
+.pio
+.vscode/
+.workbuddy/
+firmware/
+__pycache__/
+*.pyc

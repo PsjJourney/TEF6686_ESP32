@@ -9,5 +9,7 @@
 void CWDecode();                                   // Call from the loop, does nothing outside CW, RTTY and PSK31
 void CWInvalidate();                               // The main screen was rebuilt, draw the text again
 int CWSearch();                                    // The strongest tone of CW in Hz, 0 for none
+String CWDecodedText();                            // Decoded CW / RTTY / PSK31 lines for the web remote
+String CWDetailsText();                            // Speed, offset and signal-to-noise line
 
 #endif

@@ -271,7 +271,7 @@ byte tot;
 byte tunemode;
 byte unit;
 byte spispeed;
-char buff[17];                      // 16 command characters plus the terminating NUL
+char buff[48];                      // command buffer (up to 47 chars plus the terminating NUL)
 char eonpicodeold[20][6];
 char programTypePrevious[18];
 uint32_t rabbitearstime[100];                                                                  // Seconds; as text it took 2 kB
@@ -4577,6 +4577,97 @@ const char *BWLabelAM(byte filter) {
   uint16_t width = radio.amFilterWidth(filter);
   if (width % 10) snprintf(text, sizeof(text), "%d.%d", width / 10, width % 10); else snprintf(text, sizeof(text), "%d", width / 10);
   return text;
+}
+
+// Helpers for the built-in browser remote: apply SSB / digital-mode settings in the main
+// loop without opening the touch bandwidth selector on the TFT.
+bool WebRemoteValidDemod(byte mode) {
+  if (band <= BAND_GAP || mode > DEMOD_PSK) return false;
+  if (band == BAND_AIR && !AirBandAvailable()) return false;
+  if ((band == BAND_LW || band == BAND_MW) && mode != DEMOD_AM && mode != DEMOD_SAM) return false;
+  if (mode == DEMOD_SAM && !radio.hasSAM()) return false;
+  if (mode == DEMOD_PSK && (!radio.hasToneFilter() || band == BAND_AIR)) return false;
+  if (mode == DEMOD_WFM && band != BAND_AIR) return false;
+  return true;
+}
+
+bool WebRemoteSetDemod(byte mode) {
+  if (!WebRemoteValidDemod(mode)) return false;
+  if (Demod() == mode) return true;
+  if (scandxmode) cancelDXScan();
+  finestep = false;
+  Demod() = mode;
+  BWset = BWsetOfBand();
+  BuildDisplay();
+  SelectBand();
+  byte ee = band == BAND_AIR ? EE_BYTE_AIRDEMOD : (band == BAND_LW || band == BAND_MW) ? EE_BYTE_LMDEMOD : EE_BYTE_AMDEMOD;
+  EEPROM.writeByte(ee, Demod());
+  EEPROM.commit();
+  screensavertimer = millis();
+  return true;
+}
+
+String WebRemoteBWChoices() {
+  String out;
+  if (band <= BAND_GAP) return out;
+  byte n = BWFilters();
+  for (byte i = 1; i <= n; i++) {
+    if (i > 1) out += ',';
+    out += BWLabelAM(i);
+  }
+  return out;
+}
+
+bool WebRemoteSetBWAM(byte choice) {
+  if (band <= BAND_GAP || choice < 1 || choice > BWFilters()) return false;
+  BWset = choice;
+  doBW();                                                                                       // Saves the filter of this band and mode to EEPROM
+  ShowFreq(0);
+  screensavertimer = millis();
+  return true;
+}
+
+bool WebRemoteTuneAM(unsigned int kHz, byte fine) {
+  if (band <= BAND_GAP) return false;
+  long low, high;
+  switch (band) {
+    case BAND_LW: low = LWLowEdgeSet; high = LWHighEdgeSet; break;
+    case BAND_MW: low = MWLowEdgeSet; high = MWHighEdgeSet; break;
+    case BAND_SW: low = SWLowEdgeSet; high = SWHighEdgeSet; break;
+    case BAND_AIR: low = AIRLowEdgeSet; high = AIRHighEdgeSet; break;
+    default: return false;
+  }
+  if ((long)kHz < low || (long)kHz > high) return false;
+  if (!FineActive() && !(band == BAND_AIR && AirFineMode())) fine = 0;
+  frequency_AM = kHz;
+  switch (band) {
+    case BAND_LW: frequency_LW = kHz; break;
+    case BAND_MW: frequency_MW = kHz; break;
+    case BAND_SW: frequency_SW = kHz; break;
+    case BAND_AIR: frequency_AIR = kHz; break;
+  }
+#ifdef HAS_AIR_BAND
+  if (band == BAND_AIR) {
+    if (FineActive()) radio.SetFreqFine(kHz, fine);
+    else radio.SetFreqAIR(kHz, AirFineMode() ? (int)fine : -1);
+  } else
+#endif
+  if (FineActive()) radio.SetFreqFine(kHz, fine);
+  else radio.SetFreqAM(kHz);
+  ShowFreq(0);
+  screensavertimer = millis();
+  store = true;
+  return true;
+}
+
+bool WebRemoteSetRTTYMode(byte mode) {
+  if (mode > 2) return false;
+  rttyMode = mode;
+  radio.rttyShift = rttyShifts[rttyMode];
+  RetuneAM();
+  EEPROM.writeByte(EE_BYTE_RTTY_MODE, rttyMode);
+  EEPROM.commit();
+  return true;
 }
 
 // One button of the selector; the underline marks the saved filter and the iMS / EQ state

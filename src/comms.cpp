@@ -1,11 +1,16 @@
 #include "comms.h"
 #include "constants.h"
+#include "gui.h"
+#include "theme_editor.h"
+#include "rds.h"
+#include "webremote.h"
 #include <EEPROM.h>
 #include <ESPmDNS.h>
 #include <lwip/sockets.h>
 
 // XDR-GTK scan, bandwidth and login state
 static bool MPXsetbyXDR = false;
+bool WebRemoteMPX() { return MPXsetbyXDR; }
 static bool scanner_is_am = false;
 static bool XDRGTKdata;
 static byte BWsetRecall;
@@ -21,6 +26,7 @@ static unsigned int scanner_start;
 static unsigned int scanner_step;
 static unsigned long signalstatustimer;
 static uint8_t buff_pos;
+static String _webPendingCmd;                                                                   // Commands queued by the built-in web remote
 extern mem presets[];
 
 static char hostname[] = "tef";                                                                 // For mDNS, and given to the router with DHCP so the name also works where mDNS does not reach
@@ -503,15 +509,126 @@ void Communication() {
       }
     }
 
-    if (XDRGTKUSB || XDRGTKTCP) XDRGTKRoutine();
+    // Also run the parser when a command was queued by the built-in web remote,
+    // even if no USB/TCP XDR-GTK client is connected.
+    if (XDRGTKUSB || XDRGTKTCP || _webPendingCmd.length() > 0) XDRGTKRoutine();
   }
+}
+
+extern void StoreMemoryPos(uint8_t _pos);
+
+// Apply a "~SET <key> <value>" command coming from the built-in web remote.
+// Only firmware settings that have no XDR-GTK equivalent are handled here; every
+// accepted value is validated, applied to hardware where needed, and persisted to
+// EEPROM so a reboot keeps it.
+static bool webRemoteApplySet(const String &cmd, int sp) {
+  if (sp < 6 || sp >= (int)cmd.length() - 1) return false;
+  String key = cmd.substring(5, sp);
+  long v = cmd.substring(sp + 1).toInt();
+  bool ok = true;
+  int ee = -1;
+  int writeVal = (int)v;
+
+  if (key == "softmutefm" && (v == 0 || v == 1)) {
+    softmutefm = v; radio.setSoftmuteFM(softmutefm); ee = EE_BYTE_SOFTMUTEFM;
+  } else if (key == "softmuteam" && (v == 0 || v == 1)) {
+    softmuteam = v; radio.setSoftmuteAM(softmuteam); ee = EE_BYTE_SOFTMUTEAM;
+  } else if (key == "fmnb" && (v == 0 || (v >= 50 && v <= 150))) {
+    fmnb = v; radio.setFMNoiseBlanker(fmnb); ee = EE_BYTE_FM_NB;
+  } else if (key == "amnb" && (v == 0 || (v >= 50 && v <= 150))) {
+    amnb = v; radio.setAMNoiseBlanker(amnb); ee = EE_BYTE_AM_NB;
+  } else if (key == "highcutlevel" && v >= 15 && v <= 70) {
+    HighCutLevel = v; radio.setHighCutLevel(HighCutLevel); ee = EE_BYTE_HIGHCUTLEVEL;
+  } else if (key == "highcutoffset" && (v == 0 || (v >= 20 && v <= 60))) {
+    HighCutOffset = v; radio.setHighCutOffset(HighCutOffset); ee = EE_BYTE_HIGHCUTOFFSET;
+  } else if (key == "stereolevel" && (v == 0 || (v >= 30 && v <= 60))) {
+    StereoLevel = v; radio.setStereoLevel(StereoLevel); ee = EE_BYTE_STEREOLEVEL;
+  } else if (key == "audiofeedback" && v >= 0 && v <= 2) {
+    audiofeedback = v; ee = EE_BYTE_EDGEBEEP;
+  } else if ((key == "rdsfilter" || key == "rds_filter") && (v == 0 || v == 1)) {
+    radio.rds.filter = v; ee = EE_BYTE_RDS_FILTER;
+  } else if ((key == "rdspierrors" || key == "rds_pierrors") && (v == 0 || v == 1)) {
+    radio.rds.pierrors = v; ee = EE_BYTE_RDS_PIERRORS;
+  } else if (key == "rtbuffer" && (v == 0 || v == 1)) {
+    radio.rds.rtbuffer = v; ee = EE_BYTE_RTBUFFER;
+  } else if (key == "eontaswitch" && (v == 0 || v == 1)) {
+    eontaswitch = v; ee = EE_BYTE_EONTA;
+  } else if (key == "showlongps" && v >= 0 && v <= 2) {
+    showlongps = v; ee = EE_BYTE_SHOWLONGPS;
+  } else if (key == "showrdserrors" && (v == 0 || v == 1)) {
+    showrdserrors = v; ee = EE_BYTE_SHOWRDSERRORS;
+  } else if (key == "contrast" && v >= 1 && v <= 100) {
+    ContrastSet = v;
+    analogWrite(CONTRASTPIN, map(ContrastSet, 0, 100, 15, 255));
+    ee = EE_BYTE_CONTRASTSET;
+  } else if (key == "screensaver" && v >= 0 && v <= 4) {
+    screensaverset = v; ee = EE_BYTE_SCREENSAVERSET;
+  } else if (key == "showmodulation" && (v == 0 || v == 1)) {
+    showmodulation = v; ee = EE_BYTE_SHOWMODULATION;
+  } else if (key == "unit" && v >= 0 && v <= 2) {
+    unit = v; ee = EE_BYTE_UNIT;
+  } else if (key == "showclock" && (v == 0 || v == 1)) {
+    showclock = v; ee = EE_BYTE_SHOWCLOCK;
+  } else if (key == "touchrotating" && (v == 0 || v == 1)) {
+    touchrotating = v; ee = EE_BYTE_TOUCH_ROTATING;
+  } else if (key == "batteryoptions" && v >= 0 && v <= 2) {
+    batteryoptions = v; ee = EE_BYTE_BATTERY_OPTIONS;
+  } else if (key == "theme" && (v == 255 || (v >= 0 && v < THEME_EDITOR))) {
+    if (v == 255) ThemeNext(true);
+    else if (ThemeAvailable(v)) CurrentTheme = v;
+    else ok = false;
+    if (ok) {
+      doTheme();
+      screensavertimer = millis();
+      ee = EE_BYTE_CURRENTTHEME;
+      writeVal = CurrentTheme;
+    }
+  // SSB / digital-mode settings of the bandwidth selector
+  } else if ((key == "agc_fast" || key == "agcfast") && (v == 0 || v == 1)) {
+    agcFast = v;
+    radio.setSSBAGC(agcFast);
+    ee = EE_BYTE_AGC_FAST;
+  } else if (key == "nr" && (v == 0 || v == 1)) {
+    radio.nr = v;
+    ee = EE_BYTE_NR;
+  } else if ((key == "cw_pitch" || key == "cwpitch") && v >= 400 && v <= 1000 && v % 100 == 0) {
+    radio.cwPitch = v;
+    RetuneAM();
+    ee = EE_BYTE_CWPITCH;
+    writeVal = v / 10;                                                                          // Stored in 10 Hz
+  } else if ((key == "cw_reverse" || key == "cwreverse") && (v == 0 || v == 1)) {
+    radio.cwReverse = v;
+    RetuneAM();
+    ee = EE_BYTE_CWREVERSE;
+  } else if ((key == "rtty_reverse" || key == "rttyreverse") && (v == 0 || v == 1)) {
+    rttyReverse = v;
+    ee = EE_BYTE_RTTYREVERSE;
+  } else if ((key == "rtty_mode" || key == "rttymode") && v >= 0 && v <= 2) {
+    WebRemoteSetRTTYMode(v);
+  } else if ((key == "sam_side" || key == "samside") && v >= 0 && v <= 2) {
+    radio.samSide = v;
+    RetuneAM();
+    ee = EE_BYTE_SAM_SIDE;
+  } else if ((key == "fine_step" || key == "finestep") && (v == 0 || v == 1)) {
+    finestep = v;
+    ShowStepSize();
+  } else {
+    ok = false;
+  }
+
+  if (ok && ee >= 0) {
+    EEPROM.writeByte(ee, (byte)writeVal);
+    EEPROM.commit();
+    screensavertimer = millis();
+  }
+  return ok;
 }
 
 void XDRGTKRoutine() {
   if (XDRGTKUSB) {
     while (Serial.available() > 0) {
       char c = Serial.read();
-      if (buff_pos < 16 && c != '\n') {
+      if (buff_pos < sizeof(buff) - 1 && c != '\n') {
         buff[buff_pos++] = c;
       } else {
         buff[buff_pos] = '\0';
@@ -525,7 +642,7 @@ void XDRGTKRoutine() {
   if (XDRGTKTCP && RemoteClient.available() > 0) {
     while (RemoteClient.available() > 0) {
       char c = RemoteClient.read();
-      if (buff_pos < 16 && c != '\n') {
+      if (buff_pos < sizeof(buff) - 1 && c != '\n') {
         buff[buff_pos++] = c;
       } else {
         buff[buff_pos] = '\0';
@@ -536,6 +653,16 @@ void XDRGTKRoutine() {
     }
   }
 
+  // A command from the built-in web remote takes priority and is handled by the very same
+  // XDR-GTK parser below, in the main loop context (webserver.handleClient() runs earlier).
+  if (_webPendingCmd.length() > 0) {
+    strncpy(buff, _webPendingCmd.c_str(), sizeof(buff) - 1);
+    buff[sizeof(buff) - 1] = '\0';
+    buff_pos = 0;
+    XDRGTKdata = true;
+    _webPendingCmd = "";
+  }
+
   if (XDRGTKdata) {
     switch (buff[0])
     {
@@ -544,10 +671,10 @@ void XDRGTKRoutine() {
         AGC = atol(buff + 1);
         DataPrint("A" + String(AGC) + "\n");
         switch (AGC) {
-          case 0: if (band == BAND_FM || band == BAND_OIRT) radio.setAGC(92); else radio.setAMAGC(102); break;
-          case 1: if (band == BAND_FM || band == BAND_OIRT) radio.setAGC(90); else radio.setAMAGC(99); break;
-          case 2: if (band == BAND_FM || band == BAND_OIRT) radio.setAGC(87); else radio.setAMAGC(96); break;
-          case 3: if (band == BAND_FM || band == BAND_OIRT) radio.setAGC(84); else radio.setAMAGC(94); break;
+          case 0: if (band == BAND_FM || band == BAND_OIRT) { fmagc = 92; radio.setAGC(92); } else { amagc = 102; radio.setAMAGC(102); } break;
+          case 1: if (band == BAND_FM || band == BAND_OIRT) { fmagc = 90; radio.setAGC(90); } else { amagc = 99; radio.setAMAGC(99); } break;
+          case 2: if (band == BAND_FM || band == BAND_OIRT) { fmagc = 87; radio.setAGC(87); } else { amagc = 96; radio.setAMAGC(96); } break;
+          case 3: if (band == BAND_FM || band == BAND_OIRT) { fmagc = 84; radio.setAGC(84); } else { amagc = 94; radio.setAMAGC(94); } break;
         }
         break;
 
@@ -1112,6 +1239,66 @@ void XDRGTKRoutine() {
         }
         DataPrint("Z" + String(ANT) + "\n");
         break;
+
+      case '~':
+        // Web-remote-only commands for features not covered by XDR-GTK single-letter codes.
+        if (strncmp(buff, "~BAND ", 6) == 0) {
+          if (strcmp(buff + 6, "FM") == 0) band = BAND_FM;
+          else if (strcmp(buff + 6, "OIRT") == 0) band = BAND_OIRT;
+          else if (strcmp(buff + 6, "LW") == 0) band = BAND_LW;
+          else if (strcmp(buff + 6, "MW") == 0) band = BAND_MW;
+          else if (strcmp(buff + 6, "SW") == 0) band = BAND_SW;
+          else if (strcmp(buff + 6, "AIR") == 0 && AirBandAvailable()) band = BAND_AIR;
+          else break;
+          if (scandxmode) cancelDXScan();
+          SelectBand();
+          store = true;
+        } else if (strncmp(buff, "~SQM ", 5) == 0) {
+          int mode = atoi(buff + 5);
+          if (mode >= 0 && mode <= 103) SetSquelchMode(mode);
+        } else if (strncmp(buff, "~AF ", 4) == 0) {
+          byte v = atoi(buff + 4);
+          if (v <= 2 && ConverterSet == 0) {
+            af = v;
+            radio.rds.afreg = (af == 2);
+          }
+        } else if (strncmp(buff, "~MEM ", 5) == 0) {
+          byte p = atoi(buff + 5);
+          if (p < EE_PRESETS_CNT) {
+            memorypos = p;
+            DoMemoryPosTune();
+          }
+        } else if (strncmp(buff, "~SAVE ", 6) == 0) {
+          int p = atoi(buff + 6);
+          if (p >= 0 && p < EE_PRESETS_CNT) StoreMemoryPos((uint8_t)p);
+        } else if (strncmp(buff, "~DEL ", 5) == 0) {
+          int p = atoi(buff + 5);
+          if (p >= 0 && p < EE_PRESETS_CNT) ClearMemoryRange((uint8_t)p, (uint8_t)p);
+        } else if (strncmp(buff, "~SET ", 5) == 0) {
+          String s(buff);
+          const char *sp = strchr(buff + 5, ' ');
+          if (sp && !webRemoteApplySet(s, (int)(sp - buff))) {
+            // Silently ignore unknown keys or out-of-range values
+          }
+        } else if (strncmp(buff, "~DEMOD ", 7) == 0) {
+          WebRemoteSetDemod(atoi(buff + 7));
+        } else if (strncmp(buff, "~BWAM ", 6) == 0) {
+          WebRemoteSetBWAM(atoi(buff + 6));
+        } else if (strncmp(buff, "~TUNE ", 6) == 0) {
+          char *p = buff + 6;
+          unsigned long khz = strtoul(p, &p, 10);
+          byte fine = 0;
+          bool valid = khz > 0 && khz < 1000000;
+          if (*p == ' ') {
+            long f = strtol(p + 1, NULL, 10);
+            if (f >= 0 && f < 100) fine = (byte)f;
+            else valid = false;
+          }
+          if (valid) WebRemoteTuneAM((unsigned int)khz, fine);
+        } else if (strcmp(buff, "~ZERO") == 0) {
+          if (CWActive() || PSKActive()) CWZeroBeat();
+        }
+        break;
     }
     XDRGTKdata = false;
   }
@@ -1147,6 +1334,40 @@ void passwordcrypt() {
   cryptedpassword = String(sha1(salt));
 }
 
+// Queue an XDR-GTK (or web-only '~') command coming from the built-in web remote page.
+// Only safe, short, non-blocking commands are allowed: no 'X' (exits remote mode and
+// restores EEPROM settings), no bare 'S' (blocking band scan that would stall HTTP).
+bool WebRemoteCommand(const String &cmd) {
+  if (cmd.length() < 1 || cmd.length() >= (int)sizeof(buff)) return false;
+  char first = cmd.charAt(0);
+
+  if (first == '~') {
+    // ~BAND FM, ~SQM 2, ~AF 1, ~MEM 12, ~SAVE 3, ~DEL 3, ~SET key value,
+    // ~DEMOD 2, ~BWAM 3, ~TUNE 14200 25, ~ZERO
+    for (unsigned int i = 1; i < cmd.length(); i++) {
+      char c = cmd.charAt(i);
+      if (!isalnum((unsigned char)c) && c != ' ' && c != '-' && c != '_') return false;
+    }
+  } else if (first == 'S') {
+    // Scanner configuration (Sa/Sb/Sc/Sf/Sw) is non-blocking; bare 'S' starts a blocking scan.
+    if (cmd.length() < 3 || strchr("abcfw", cmd.charAt(1)) == NULL) return false;
+    for (unsigned int i = 2; i < cmd.length(); i++)
+      if (!isdigit((unsigned char)cmd.charAt(i))) return false;
+  } else if (first == 'Q') {
+    if (cmd != "Q-1") {
+      if (cmd.length() < 2) return false;
+      for (unsigned int i = 1; i < cmd.length(); i++)
+        if (!isdigit((unsigned char)cmd.charAt(i))) return false;
+    }
+  } else {
+    if (strchr("ABCDFGHIJKMTWYZx", first) == NULL) return false;
+    for (unsigned int i = 1; i < cmd.length(); i++)
+      if (!isdigit((unsigned char)cmd.charAt(i))) return false;
+  }
+  _webPendingCmd = cmd;
+  return true;
+}
+
 // Wi-Fi connection state machine, never blocks
 static uint8_t  _wifiConnState   = 0;  // 0=idle, 1=connecting
 static unsigned long _wifiConnMs = 0;
@@ -1164,6 +1385,11 @@ static void wifiStartServices() {
     webserver.on("/", handleRoot);
     webserver.on("/downloadCSV", HTTP_GET, handleDownloadCSV);
     webserver.on("/logo.png", handleLogo);
+    webserver.on("/remote", handleRemote);
+    webserver.on("/api/status", HTTP_GET, handleRemoteStatus);
+    webserver.on("/api/presets", HTTP_GET, handleRemotePresets);
+    webserver.on("/api/stations", HTTP_GET, handleRemoteStations);
+    webserver.on("/api/cmd", HTTP_POST, handleRemoteCmd);
     _wifiHandlersSet = true;
   }
   webserver.begin();
