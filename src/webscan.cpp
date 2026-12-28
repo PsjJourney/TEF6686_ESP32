@@ -5,10 +5,13 @@
 #include <WebServer.h>
 
 // Non-blocking spectral sweep for the built-in web remote.
-// Same tuning and signal-level path as XDR-GTK's Sa/Sb/Sc + bare S scan,
-// advanced one point per loop pass so HTTP, RDS and the keypad stay responsive.
+// Same acquisition as XDR-GTK's Sa/Sb/Sc + bare S scan: 84 kHz FM / 3 kHz AM filter,
+// 5 ms / 8 ms settle, one level reading per point, Data_Accelerator on. The web page
+// draws it on the same fixed 3 - 84 dB scale. One point per loop pass keeps HTTP,
+// RDS and the keypad responsive.
 
 #define WEBSCAN_MAX_POINTS 700
+#define WEBSCAN_FM_BW 4                                                                          // FMWidths[4] = 84 kHz, XDR-GTK's scan_bw = 12
 
 static bool wsActive = false;
 static bool wsAm = false;
@@ -17,7 +20,9 @@ static unsigned int wsEnd = 108000;
 static unsigned int wsStep = 100;
 static unsigned int wsTotal = 0;
 static unsigned int wsDone = 0;
-static unsigned long wsNextMs = 0;
+static bool wsWaiting = false;
+static unsigned long wsTunedMs = 0;
+static bool wsSavedAccel = false;
 
 static uint32_t wsFreq[WEBSCAN_MAX_POINTS];   // kHz (FM up to 108500 needs >16 bits)
 static int16_t wsLevel[WEBSCAN_MAX_POINTS];   // dBuV * 10
@@ -36,6 +41,8 @@ bool WebScanActive() {
 void WebScanStop() {
   if (!wsActive) return;
   wsActive = false;
+  wsWaiting = false;
+  Data_Accelerator = wsSavedAccel;
   XDRScan = false;
 
   if (!XDRMute) {
@@ -57,6 +64,14 @@ void WebScanStop() {
   SelectBand();
   BWset = wsSavedBW;
   doBW();
+  if (band < BAND_GAP && (BWset == 0 || BWset > FM_FILTERS)) radio.setFMABandw();               // doBW() leaves auto bandwidth alone
+}
+
+// XDR-GTK sends Sw84000 for FM (scan_bw = 12) and Sw0 for AM, which the firmware
+// turns into an 84 kHz / 3 kHz sweep filter. Only the tuner is set; BWset stays untouched.
+static void SweepBandwidth() {
+  if (wsAm) radio.setAMBandw(3);
+  else radio.setFMBandw(FMWidths[WEBSCAN_FM_BW]);
 }
 
 static bool WebScanStart(unsigned int start, unsigned int end, unsigned int step, bool am) {
@@ -77,24 +92,29 @@ static bool WebScanStart(unsigned int start, unsigned int end, unsigned int step
   wsSavedFreqOIRT = frequency_OIRT;
   wsSavedFreqAM = frequency_AM;
   wsSavedFreqAIR = frequency_AIR;
+  wsSavedAccel = Data_Accelerator;
 
   radio.setMute();
   if (!screenmute) drawIcon(249, 4, Speaker, 28, 24, PrimaryColor);
 
   XDRScan = true;
+  Data_Accelerator = true;
   wsAm = am;
   wsStart = start;
   wsEnd = end;
   wsStep = step;
   wsTotal = total;
   wsDone = 0;
-  wsNextMs = millis();
+  wsWaiting = false;
+  wsTunedMs = millis();
   wsActive = true;
 
   if (!am && band > BAND_GAP) {
     band = BAND_FM;
     SelectBand();
+    delay(50);                                                                                   // Same settling as XDR-GTK after a band change
   }
+  SweepBandwidth();
   return true;
 }
 
@@ -104,14 +124,17 @@ void WebScanLoop() {
     WebScanStop();
     return;
   }
-  if (millis() < wsNextMs) return;
-
   unsigned int f = wsStart + wsDone * wsStep;
-  if (wsAm) {
-    radio.SetFreqAM(f, true);
-  } else {
-    radio.SetFreq(f / 10, f % 10);
+  if (!wsWaiting) {
+    if (wsAm) radio.SetFreqAM(f, true);
+    else radio.SetFreq(f / 10, f % 10);
+    wsTunedMs = millis();
+    wsWaiting = true;
+    return;
   }
+  if (millis() - wsTunedMs < (wsAm ? 8 : 5)) return;
+  wsWaiting = false;
+
   if (!wsAm) radio.getStatus(SStatus, USN, WAM, OStatus, BW, MStatus, CN);
   else radio.getStatusAM(SStatus, USN, WAM, OStatus, BW, MStatus, CN);
 
@@ -120,7 +143,6 @@ void WebScanLoop() {
   wsLevel[wsDone] = (int16_t)(sv / 100);
 
   wsDone++;
-  wsNextMs = millis() + (wsAm ? 8 : 5);
   if (wsDone >= wsTotal) WebScanStop();
 }
 

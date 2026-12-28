@@ -6,7 +6,6 @@
 #include "theme_editor.h"
 #include "webremote.h"
 #include "webremote_html.h"
-#include "webremote_stations.h"
 #include <WebServer.h>
 
 // Built-in phone remote. No login is required: the page is only reachable on the local
@@ -234,30 +233,266 @@ void handleRemoteCmd() {
   webserver.send(200, "application/json; charset=utf-8", "{\"ok\":true}");
 }
 
-void handleRemoteStations() {
-  String json;
-  json.reserve(24000);
-  json += "{\"cities\":[";
-  for (int i = 0; i < 13; i++) {
-    if (i) json += ',';
-    json += '"';
-    json += jsonEscape(String(REMOTE_STATION_CITIES[i]), 16);
-    json += '"';
-  }
-  json += "],\"stations\":[";
-  for (int i = 0; i < REMOTE_STATIONS_COUNT; i++) {
-    if (i) json += ',';
-    json += "{\"f\":" + String(REMOTE_STATIONS[i].f10)
-         + ",\"c\":" + String(REMOTE_STATIONS[i].city)
-         + ",\"w\":\"" + jsonEscape(String(REMOTE_STATIONS[i].where), 24)
-         + "\",\"n\":\"" + jsonEscape(String(REMOTE_STATIONS[i].name), 64) + "\"}";
-  }
-  json += "]}";
-  webserver.sendHeader("Cache-Control", "public, max-age=86400");
-  webserver.send(200, "application/json; charset=utf-8", json);
-}
-
 void handleRemote() {
   webserver.sendHeader("Cache-Control", "no-store");
   webserver.send_P(200, "text/html; charset=utf-8", REMOTE_HTML);
+}
+
+// ---------------------------------------------------------------------------
+// Secondary pages, styled after ATS Mini Pro's webStyleSheet() / webPage().
+// ---------------------------------------------------------------------------
+
+extern TFTPanel tft;
+
+static const char REMOTE_SUB_CSS[] PROGMEM = R"CSS(
+BODY{margin:0;padding:26px 12px;background:#070b12;color:#eaf2ff;
+font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;}
+H1{text-align:center;color:#2fe0ff;font-weight:600;letter-spacing:1px;}
+A{color:#2fe0ff;text-decoration:none;}
+A:hover{text-decoration:underline;}
+TABLE{width:100%;max-width:560px;border:0;margin:16px auto;
+border-collapse:separate;border-spacing:0 6px;}
+TH,TD{padding:0.55em 0.7em;}
+TH.HEADING{background:#1b2736;color:#2fe0ff;text-align:center;
+border-radius:8px;letter-spacing:1px;font-size:0.95em;}
+TD.LABEL{text-align:right;color:#b8c8db;width:40%;}
+INPUT[type=text],INPUT[type=password],SELECT{width:95%;padding:0.5em;
+background:#10202e;color:#eaf2ff;border:1px solid rgba(255,255,255,0.15);
+border-radius:6px;box-sizing:border-box;}
+INPUT[type=submit]{width:60%;padding:0.6em 0;background:#2fe0ff;color:#061018;
+border:none;border-radius:8px;font-weight:600;letter-spacing:1px;cursor:pointer;}
+INPUT[type=submit]:hover{background:#66ecff;}
+INPUT[type=checkbox]{width:18px;height:18px;accent-color:#2fe0ff;}
+.CENTER{text-align:center;}
+.NAV{max-width:560px;margin:0 auto;text-align:center;font-size:0.9em;}
+.NAV A{display:inline-block;margin:0 5px 8px;padding:5px 10px;background:#1b2736;border-radius:6px;}
+.SMALLBTN{background:#10202e;color:#2fe0ff;border:1px solid rgba(47,224,255,.35);
+border-radius:5px;padding:2px 9px;font-size:.82em;cursor:pointer;}
+.SMALLBTN:hover{background:#2fe0ff;color:#061018;}
+)CSS";
+
+static String remotePageShell(const char *title, const String &body) {
+  String out;
+  out.reserve(body.length() + 700);
+  out += F("<!DOCTYPE HTML><HTML><HEAD><META CHARSET='UTF-8'>"
+           "<META NAME='viewport' CONTENT='width=device-width, initial-scale=1.0'>");
+  out += "<TITLE>"; out += title; out += F("</TITLE><STYLE>");
+  out += FPSTR(REMOTE_SUB_CSS);
+  out += F("</STYLE></HEAD><BODY>");
+  out += F("<DIV CLASS='NAV'><A HREF='/remote'>Radio</A>"
+           "<A HREF='/memory'>Memories</A>"
+           "<A HREF='/config'>WiFi Setup</A>"
+           "<A HREF='/mcp'>MCP Control</A>"
+           "<A HREF='/api/screenshot' TARGET='_BLANK' REL='noopener'>Screenshot</A>"
+           "<A HREF='/' TARGET='_BLANK' REL='noopener'>Logbook</A></DIV>");
+  out += body;
+  out += F("</BODY></HTML>");
+  return out;
+}
+
+void handleRemoteMemoryPage() {
+  String items;
+  items.reserve(EE_PRESETS_CNT * 110);
+  items += F("<TR><TH COLSPAN=3 CLASS='HEADING'>Stored stations (99 slots)</TH></TR>");
+  for (int i = 0; i < EE_PRESETS_CNT; i++) {
+    const mem &p = presets[i];
+    char slot[8];
+    snprintf(slot, sizeof(slot), "%02d", i + 1);
+    items += F("<TR><TD CLASS='LABEL' WIDTH='10%'>");
+    items += slot;
+    items += F("</TD><TD>");
+    if (p.band == BAND_FM && p.frequency == EE_PRESETS_FREQUENCY) {
+      items += F("&nbsp;---&nbsp;</TD><TD></TD></TR>");
+      continue;
+    }
+    bool isFM;
+    const char *bname = bandName(p.band, isFM);
+    unsigned int kHz = presetFreqkHz(p);
+    items += isFM ? String(kHz / 1000.0, 1) + " MHz " : String(kHz) + " kHz ";
+    items += bname;
+    items += F("</TD><TD><BUTTON CLASS='SMALLBTN' ONCLICK=\"memCmd('~MEM ");
+    items += String(i);
+    items += F("')\">Tune</BUTTON> <BUTTON CLASS='SMALLBTN' ONCLICK=\"memCmd('~DEL ");
+    items += String(i);
+    items += F("')\">Clear</BUTTON></TD></TR>");
+  }
+  String body = F("<H1>TEF6686 Memory</H1><TABLE COLUMNS=3>");
+  body += items;
+  body += F("</TABLE><SCRIPT>"
+            "function memCmd(c){fetch('/api/cmd',{method:'POST',"
+            "body:new URLSearchParams({cmd:c})}).then(function(r){"
+            "if(r.ok)location.href=c.indexOf('~DEL ')===0?'/memory':'/remote'})}"
+            "</SCRIPT>");
+  webserver.sendHeader("Cache-Control", "no-store");
+  webserver.send(200, "text/html; charset=utf-8", remotePageShell("TEF6686 Memory", body));
+}
+
+void handleRemoteConfigPage() {
+  bool connected = (wifi && WiFi.status() == WL_CONNECTED);
+  bool isFM;
+  const char *bname = bandName(band, isFM);
+  unsigned int kHz = (band == BAND_FM) ? (unsigned int)((frequency + ConverterSet * 100) * 10)
+                     : (band == BAND_OIRT) ? (unsigned int)frequency_OIRT * 10
+                     : (unsigned int)frequency_AM;
+  String body = F("<H1>TEF6686 WiFi Setup</H1>");
+  body += F("<TABLE COLUMNS=2><TR><TH COLSPAN=2 CLASS='HEADING'>WiFi Status</TH></TR>");
+  body += F("<TR><TD CLASS='LABEL'>Mode</TD><TD>");
+  body += connected ? "Station (connected)" : "Access Point (config portal)";
+  body += F("</TD></TR><TR><TD CLASS='LABEL'>SSID</TD><TD>");
+  body += jsonEscape(connected ? WiFi.SSID() : WiFi.softAPSSID(), 32);
+  body += F("</TD></TR><TR><TD CLASS='LABEL'>IP Address</TD><TD>");
+  body += connected ? WiFi.localIP().toString() : WiFi.softAPIP().toString();
+  body += F("</TD></TR><TR><TD CLASS='LABEL'>MAC Address</TD><TD>");
+  body += WiFi.macAddress();
+  body += F("</TD></TR>");
+  if (connected) {
+    body += F("<TR><TD CLASS='LABEL'>Signal</TD><TD>");
+    body += String(WiFi.RSSI()) + " dBm</TD></TR>";
+  }
+  body += F("<TR><TH COLSPAN=2 CLASS='HEADING'>Receiver</TH></TR>"
+            "<TR><TD CLASS='LABEL'>Firmware</TD><TD>TEF6686 v300</TD></TR>"
+            "<TR><TD CLASS='LABEL'>Band</TD><TD>");
+  body += bname;
+  body += F("</TD></TR><TR><TD CLASS='LABEL'>Frequency</TD><TD>");
+  body += isFM ? String(kHz / 1000.0, 1) + " MHz" : String(kHz) + " kHz";
+  body += F("</TD></TR><TR><TD CLASS='LABEL'>Signal / SNR</TD><TD>");
+  body += String(SStatus / 10 + 10) + " dBuV / " + String(USN) + " dB</TD></TR>";
+  body += F("<TR><TH COLSPAN=2 CLASS='HEADING'>Change Network</TH></TR>"
+            "<TR><TD CLASS='LABEL'>Configuration</TD><TD>");
+  if (connected) {
+    body += F("Press <B>MODE</B> on the receiver, open <B>Settings &rarr; WiFi Setup</B>, "
+              "then connect to the <B>TEF_&lt;chipid&gt;</B> access point to change SSID / password.");
+  } else {
+    body += F("<A HREF='/'>Open the WiFi configuration portal &rarr;</A>");
+  }
+  body += F("</TD></TR></TABLE>");
+  webserver.sendHeader("Cache-Control", "no-store");
+  webserver.send(200, "text/html; charset=utf-8", remotePageShell("TEF6686 WiFi Setup", body));
+}
+
+void handleRemoteMcpPage() {
+  String ip = WiFi.localIP().toString();
+  String body;
+  body.reserve(2600);
+  body += F("<H1>Agent Control &middot; MCP</H1>"
+            "<P CLASS='CENTER'>Drive this TEF6686 receiver from an AI agent through its local HTTP API. "
+            "The skill file below documents every endpoint and command.</P>"
+            "<H2>1 &middot; Paste this into your agent</H2>"
+            "<DIV CLASS='CENTER'><PRE CLASS='MCPCODE' ID='prompt'></PRE>"
+            "<BUTTON CLASS='SMALLBTN' ONCLICK=\"copyPrompt(this)\">Copy prompt</BUTTON> "
+            "<A CLASS='SMALLBTN' HREF='/SKILL.md' TARGET='_BLANK'>Open SKILL.md</A></DIV>"
+            "<H2>2 &middot; Local HTTP API</H2>"
+            "<TABLE COLUMNS=2>"
+            "<TR><TH COLSPAN=2 CLASS='HEADING'>Endpoints</TH></TR>"
+            "<TR><TD CLASS='LABEL'>GET /api/status</TD><TD>Full receiver status (JSON)</TD></TR>"
+            "<TR><TD CLASS='LABEL'>GET /api/presets</TD><TD>99 memory slots (JSON)</TD></TR>"
+            "<TR><TD CLASS='LABEL'>POST /api/cmd</TD><TD>Form field <CODE>cmd=</CODE>, e.g. <CODE>T99800</CODE>, <CODE>~MEM 0</CODE></TD></TR>"
+            "<TR><TD CLASS='LABEL'>POST / GET /api/scan</TD><TD>Spectrum sweep: <CODE>start,end,step,am</CODE>, <CODE>stop=1</CODE>, GET for points</TD></TR>"
+            "<TR><TD CLASS='LABEL'>GET /api/screenshot</TD><TD>Current TFT screen as BMP</TD></TR>"
+            "</TABLE>"
+            "<P CLASS='CENTER'><A HREF='/remote'>&larr; Radio</A> &nbsp; "
+            "<A HREF='/SKILL.md' TARGET='_BLANK'>SKILL.md</A> &nbsp; "
+            "<A HREF='/config'>Network setup</A></P>"
+            "<STYLE>.MCPCODE{background:#0a141e;border:1px solid rgba(47,224,255,.25);border-radius:10px;"
+            "padding:14px;color:#eaf2ff;white-space:pre-wrap;word-break:break-word;"
+            "font-family:ui-monospace,Menlo,monospace;font-size:.86rem;max-width:560px;margin:10px auto;text-align:left}</STYLE>"
+            "<SCRIPT>"
+            "var host=window.location.host,ip=window.location.hostname;"
+            "document.getElementById('prompt').textContent="
+            "'You can control my physical TEF6686 radio receiver through its HTTP API. "
+            "Read the skill instructions at '+window.location.protocol+'//'+host+'/SKILL.md and follow them. "
+            "The receiver is reachable at '+ip+'. Start by calling GET /api/status, then help me tune / set volume / manage memories.';"
+            "function copyPrompt(b){var t=document.getElementById('prompt').textContent;"
+            "function ok(){var s=b.textContent;b.textContent='Copied!';setTimeout(function(){b.textContent=s},1500)}"
+            "if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok).catch(fb);else fb();"
+            "function fb(){var e=document.createElement('textarea');e.value=t;e.style.opacity='0';"
+            "document.body.appendChild(e);e.select();try{document.execCommand('copy');ok()}catch(x){alert('Copy failed')}"
+            "document.body.removeChild(e)}}"
+            "</SCRIPT>");
+  webserver.sendHeader("Cache-Control", "no-store");
+  webserver.send(200, "text/html; charset=utf-8", remotePageShell("TEF6686 Agent Control", body));
+}
+
+void handleRemoteSkill() {
+  static const char SKILL[] PROGMEM = R"MD(
+# TEF6686 Receiver HTTP API
+
+Base URL: http://<device-ip>  (the remote UI is at /remote)
+
+## Endpoints
+- GET  /api/status  — JSON status: band, freq_khz, freq_hz, demod, signal (dBuV*10),
+  usn, bw_raw, volume_db, muted, ps, rt, rds, stereo, memorypos, wifi_ip, etc.
+- GET  /api/presets — JSON array of occupied memory slots: n (0..98), band, freq_khz, ps.
+- POST /api/cmd     — application/x-www-form-urlencoded body `cmd=<command>`.
+- POST /api/scan    — start sweep: start,end,step,am (start/end/step in 10x kHz for FM/OIRT,
+  kHz for AM); `stop=1` stops. GET /api/scan returns active/done/total/points [[freq, dBuV*10],...].
+- GET  /api/screenshot — BMP image of the device TFT screen.
+
+## Commands (POST /api/cmd)
+- T<freq>       tune: 10x kHz for FM/OIRT (e.g. T99800 = 99.8 MHz), kHz for AM/LW/MW/SW/AIR
+- ~TUNE <khz> <fine>  tune AM/SSB with fine Hz/10
+- B0/B1/B2      band down / up / FM; A0..A3, D0..D2, G00..G11, H0/H1, I<n>, J0/J1, K<n>, Z0..Z3
+- ~BAND <name>  FM / OIRT / LW / MW / SW / AIR
+- ~DEMOD <n>    set demodulation mode
+- ~BWAM <n>     set AM bandwidth
+- ~MEM <n>      recall memory slot n (0..98)
+- ~SAVE <n>     store current frequency into slot n
+- ~DEL <n>      clear slot n
+- ~SET <key> <value>  keys: agc_fast, contrast, cw_pitch, cw_reverse, eontaswitch,
+  finestep, nr, rds_filter, rds_pierrors, rtbuffer, rtty_mode, rtty_reverse, sam_side,
+  showclock, showmodulation, showrdserrors, softmuteam, softmutefm, theme, touchrotating
+
+## Example
+curl -d 'cmd=T99800' http://<device-ip>/api/cmd
+curl http://<device-ip>/api/status
+)MD";
+  webserver.sendHeader("Cache-Control", "no-store");
+  webserver.send_P(200, "text/plain; charset=utf-8", SKILL);
+}
+
+// GET /api/screenshot — stream the TFT framebuffer as a 16-bit RGB565 BMP (BI_BITFIELDS),
+// one row at a time so no large heap buffer is needed.
+void handleRemoteScreenshot() {
+  int w = tft.width(), h = tft.height();
+  if (w <= 0 || h <= 0 || w > 1024 || h > 1024) {
+    webserver.send(503, "application/json; charset=utf-8", "{\"error\":\"screenshot unavailable\"}");
+    return;
+  }
+  uint32_t stride = ((uint32_t)w * 2 + 3) & ~3u;
+  uint32_t data = stride * h;
+  uint32_t head = 66;
+  uint8_t hdr[66];
+  memset(hdr, 0, sizeof(hdr));
+  auto put32 = [&](int at, uint32_t v) {
+    hdr[at] = v; hdr[at + 1] = v >> 8; hdr[at + 2] = v >> 16; hdr[at + 3] = v >> 24;
+  };
+  hdr[0] = 'B'; hdr[1] = 'M';
+  put32(2, head + data);
+  put32(10, head);
+  put32(14, 40);
+  put32(18, (uint32_t)w);
+  put32(22, (uint32_t)(-(int32_t)h));  // negative height: rows top-down
+  hdr[26] = 1; hdr[28] = 16;
+  put32(30, 3);                         // BI_BITFIELDS
+  put32(34, data);
+  put32(54, 0xF800); put32(58, 0x07E0); put32(62, 0x001F);
+
+  uint16_t *row = (uint16_t *)malloc(stride);
+  if (!row) {
+    webserver.send(503, "application/json; charset=utf-8", "{\"error\":\"out of memory\"}");
+    return;
+  }
+  const uint8_t pad[4] = {0, 0, 0, 0};
+  webserver.sendHeader("Content-Disposition", "inline; filename=\"tef6686.bmp\"");
+  webserver.sendHeader("Cache-Control", "no-store");
+  webserver.setContentLength(head + data);
+  webserver.send(200, "image/bmp", "");
+  webserver.sendContent((const char *)hdr, sizeof(hdr));
+  for (int y = 0; y < h; y++) {
+    tft.readRect(0, y, w, 1, row);
+    webserver.sendContent((const char *)row, (size_t)w * 2);
+    if (stride > (uint32_t)w * 2)
+      webserver.sendContent((const char *)pad, stride - (uint32_t)w * 2);
+  }
+  free(row);
 }

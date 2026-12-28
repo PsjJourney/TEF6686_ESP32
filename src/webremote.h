@@ -6,7 +6,11 @@
 void handleRemote();
 void handleRemoteStatus();
 void handleRemotePresets();
-void handleRemoteStations();
 void handleRemoteCmd();
+void handleRemoteMemoryPage();
+void handleRemoteConfigPage();
+void handleRemoteMcpPage();
+void handleRemoteSkill();
+void handleRemoteScreenshot();
 
 #endif

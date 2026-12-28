@@ -1393,9 +1393,13 @@ static void wifiStartServices() {
     webserver.on("/remote", handleRemote);
     webserver.on("/api/status", HTTP_GET, handleRemoteStatus);
     webserver.on("/api/presets", HTTP_GET, handleRemotePresets);
-    webserver.on("/api/stations", HTTP_GET, handleRemoteStations);
     webserver.on("/api/cmd", HTTP_POST, handleRemoteCmd);
     webserver.on("/api/scan", HTTP_ANY, handleRemoteScan);
+    webserver.on("/memory", HTTP_GET, handleRemoteMemoryPage);
+    webserver.on("/config", HTTP_GET, handleRemoteConfigPage);
+    webserver.on("/mcp", HTTP_GET, handleRemoteMcpPage);
+    webserver.on("/SKILL.md", HTTP_GET, handleRemoteSkill);
+    webserver.on("/api/screenshot", HTTP_GET, handleRemoteScreenshot);
     _wifiHandlersSet = true;
   }
   webserver.begin();
