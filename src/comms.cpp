@@ -1158,8 +1158,10 @@ void XDRGTKRoutine() {
         } else {
           radio.setUnMute();
           if (!screenmute) drawIcon(249, 4, Speaker, 28, 24, GreyoutColor);
-          // VolSet is the volume in dB that the menu shows and stores: keep it equal to the level applied
-          VolSet = (xdrvol - 40) / 10;
+          // VolSet is the volume in dB that the menu shows and stores: keep it equal to the level applied.
+          // Positive values keep XDR-GTK's 40 + 10*dB encoding; negative values carry -10*dB directly
+          // so the web remote can reach the negative half of VOL_MIN..VOL_MAX (Y0 is reserved for mute).
+          VolSet = xdrvol < 0 ? xdrvol / 10 : (xdrvol - 40) / 10;
           if (VolSet > VOL_MAX) VolSet = VOL_MAX;
           if (VolSet < VOL_MIN) VolSet = VOL_MIN;
           radio.setVolume(VolSet);
@@ -1362,7 +1364,13 @@ bool WebRemoteCommand(const String &cmd) {
     }
   } else {
     if (strchr("ABCDFGHIJKMTWYZx", first) == NULL) return false;
-    for (unsigned int i = 1; i < cmd.length(); i++)
+    // Y also accepts a negative dB*10 value for the web remote (e.g. Y-60 = -6 dB).
+    unsigned int start = 1;
+    if (first == 'Y' && cmd.length() > 1 && cmd.charAt(1) == '-') {
+      if (cmd.length() < 3) return false;
+      start = 2;
+    }
+    for (unsigned int i = start; i < cmd.length(); i++)
       if (!isdigit((unsigned char)cmd.charAt(i))) return false;
   }
   // Tuning or band change from the web page ends an active spectral sweep first,
