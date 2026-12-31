@@ -389,6 +389,7 @@ h2 {
 
 .knob-indicator { position: absolute; top: 6px; left: 50%; width: 3px; height: 14px; margin-left: -1.5px; border-radius: 2px; background: var(--accent); }
 .volume-value { min-width: 2ch; font: 700 1.3rem var(--font-mono); text-align: center; }
+.volume-note { margin: 6px 0 0; color: var(--text-dim); font-size: 0.75rem; line-height: 1.4; text-align: center; }
 
 /* ---- Memory ---- */
 .memory { display: flex; flex-direction: column; gap: 8px; }
@@ -697,7 +698,7 @@ h2 {
                     <div><dt>AGC/ATT</dt><dd id="agc-value">—</dd></div>
                     <div><dt>SQUELCH</dt><dd id="squelch-value">—</dd></div>
                     <div><dt>BFO Hz</dt><dd id="bfo-value">—</dd></div>
-                    <div><dt>VOL</dt><dd id="vol-readout">—</dd></div>
+                    <div title="调谐器软件增益，不代表物理音量旋钮的位置"><dt>软件增益</dt><dd id="vol-readout">—</dd></div>
                 </dl>
                 <div class="dial" aria-hidden="true">
                     <div class="dial-scale"><div class="dial-pointer" id="dial-pointer" hidden></div></div>
@@ -753,10 +754,10 @@ h2 {
             </section>
 
             <section class="panel volume tab-tune" aria-labelledby="h-vol">
-                <h2 id="h-vol">Volume</h2>
+                <h2 id="h-vol">软件增益</h2>
                 <div class="volume-row">
                     <button class="btn square" type="button" data-ctl data-vol="-1" aria-label="Volume down">&minus;</button>
-                    <div class="knob-box" id="volume-control" role="slider" tabindex="0" aria-label="Volume"
+                    <div class="knob-box" id="volume-control" role="slider" tabindex="0" aria-label="软件增益（dB）" aria-describedby="volume-note"
                         aria-valuemin="-10" aria-valuemax="10" data-ctl>
                         <svg class="volume-arc" viewBox="0 0 100 100" aria-hidden="true">
                             <circle class="arc-bg" cx="50" cy="50" r="45" pathLength="100" />
@@ -768,6 +769,7 @@ h2 {
                     <button class="btn square" type="button" data-ctl data-vol="1" aria-label="Volume up">+</button>
                 </div>
                 <button type="button" class="btn mute" id="mute" aria-pressed="false">MUTE</button>
+                <p class="volume-note" id="volume-note">物理音量旋钮独立调节，网页无法读取其位置。</p>
             </section>
 
             <section class="panel signal live tab-signal" aria-label="Signal">
@@ -1064,6 +1066,7 @@ const BANDS=['FM','OIRT','LW','MW','SW','AIR'];
 
 let status=null, online=false, history=[], pollTimer=null, toastTimer=null;
 let volumeDragging=false, lastVolume=0, memoryJson='';
+let volumePreview=null, volumePending=null, volumeSending=false;
 let memorySlots=[], memoryOptions=null, memoryEditing=false, memoryBusy=false, memoryBase=null;
 let stationCatalog=null, catalogPage=0;
 const memorySelected=new Map(), catalogSelected=new Set();
@@ -1307,33 +1310,82 @@ const volumeRange=()=>[
     isNumber(status&&status.volume_max)?Number(status.volume_max):10];
 function toggleMute(){
     if(!status)return;
-    if(status.muted)setVolume(lastVolume);
-    else{lastVolume=status.volume_db;cmd('Y0')}
+    const current=displayedVolume();
+    if(current.muted)setVolume(lastVolume);
+    else{lastVolume=current.value;sendVolume(current.value,true)}
 }
 function setVolume(v){
     if(!status)return;
     const [min,max]=volumeRange();
     v=Math.max(min,Math.min(max,Math.round(v)));
-    // Y0 is mute; -4 dB and below use the negative dB*10 encoding.
-    cmd('Y'+(v<-3?v*10:40+v*10));
+    sendVolume(v,false);
 }
 function changeVolume(d){
     if(!status)return;
-    setVolume((status.muted?lastVolume:status.volume_db)+d);
+    const current=displayedVolume();
+    setVolume((current.muted?lastVolume:current.value)+d);
+}
+function displayedVolume(){
+    if(volumePreview!==null)return {value:volumePreview,muted:false};
+    return volumePending||{value:status&&status.volume_db,muted:!!(status&&status.muted)};
+}
+async function sendVolume(value,muted){
+    volumePending={value,muted,deadline:Infinity};
+    updateVolumeDisplay();
+    if(volumeSending)return;
+    volumeSending=true;
+    // Keep rapid clicks ordered, and send the latest requested level next.
+    while(volumePending){
+        const request=volumePending;
+        // Y0 is mute; -4 dB and below use the negative dB*10 encoding.
+        const c='Y'+(request.muted?0:request.value<-3?request.value*10:40+request.value*10);
+        let ok=false;
+        const controller=new AbortController();
+        const timeout=setTimeout(()=>controller.abort(),3000);
+        try{
+            const r=await fetch('/api/cmd',{method:'POST',body:new URLSearchParams({cmd:c}),signal:controller.signal});
+            if(!r.ok)throw new Error('HTTP '+r.status);
+            ok=true;
+        }catch(e){toast('Command failed: '+c,'error')}
+        finally{clearTimeout(timeout)}
+        if(volumePending!==request)continue;
+        volumeSending=false;
+        if(ok)request.deadline=Date.now()+2500;
+        else volumePending=null;
+        updateVolumeDisplay();
+        setTimeout(poll,120);
+        return;
+    }
+    volumeSending=false;
 }
 
 // ---- Volume knob ----
-function updateVolumeDisplay(v){
+function updateVolumeDisplay(){
+    if(volumePending&&!volumeSending&&Number.isFinite(volumePending.deadline)){
+        const confirmed=status&&!!status.muted===volumePending.muted&&
+            (volumePending.muted||Number(status.volume_db)===volumePending.value);
+        if(confirmed||Date.now()>=volumePending.deadline){
+            if(!confirmed)toast('Volume change not confirmed; showing receiver level','error');
+            volumePending=null;
+        }
+    }
+    const current=displayedVolume(),v=current.value;
     const [min,max]=volumeRange();
     const val=isNumber(v)?Math.max(min,Math.min(max,Number(v))):min;
-    const ratio=(val-min)/(max-min||1);
-    $('volume-value').textContent=status&&status.muted?'MUTE':(isNumber(v)?val:DASH);
+    const ratio=current.muted?0:(val-min)/(max-min||1);
+    const label=current.muted?'MUTE':(isNumber(v)?String(val):DASH);
+    $('volume-value').textContent=label;
+    $('vol-readout').textContent=label+(current.muted||!isNumber(v)?'':' dB');
     $('volume-arc-fill').style.strokeDasharray=`${(ratio*75).toFixed(2)} 100`;
     $('volume-arc-fill').style.visibility=ratio?'':'hidden';
     $('volume-knob').style.transform=`translate(-50%, -50%) rotate(${ratio*270-135}deg)`;
     $('volume-control').setAttribute('aria-valuemin',min);
     $('volume-control').setAttribute('aria-valuemax',max);
     $('volume-control').setAttribute('aria-valuenow',val);
+    $('volume-control').setAttribute('aria-valuetext',current.muted?'Muted':(isNumber(v)?val+' dB':DASH));
+    $('mute').setAttribute('aria-pressed',String(current.muted));
+    $('mute').className='btn mute'+(current.muted?' accent':'');
+    $('mute').textContent=current.muted?'UNMUTE':'MUTE';
 }
 function initVolumeKnob(){
     const box=$('volume-control');let level=0;
@@ -1344,17 +1396,18 @@ function initVolumeKnob(){
         const [min,max]=volumeRange();
         const next=min+Math.round((angle+135)/270*(max-min));
         if(Math.abs(next-level)<(max-min)*0.75)level=next;
-        updateVolumeDisplay(level);
+        volumePreview=level;updateVolumeDisplay();
     };
     box.addEventListener('pointerdown',e=>{
+        if(!status)return;
         volumeDragging=true;box.setPointerCapture(e.pointerId);
         const rect=box.getBoundingClientRect(),[min,max]=volumeRange();
         level=e.clientX<rect.left+rect.width/2?min:max;
         fromPointer(e);
     });
     box.addEventListener('pointermove',e=>{if(volumeDragging)fromPointer(e)});
-    box.addEventListener('pointerup',()=>{if(!volumeDragging)return;volumeDragging=false;setVolume(level)});
-    box.addEventListener('pointercancel',()=>{volumeDragging=false;if(status)updateVolumeDisplay(status.muted?volumeRange()[0]:status.volume_db)});
+    box.addEventListener('pointerup',()=>{if(!volumeDragging)return;volumeDragging=false;volumePreview=null;setVolume(level)});
+    box.addEventListener('pointercancel',()=>{volumeDragging=false;volumePreview=null;updateVolumeDisplay()});
     box.addEventListener('keydown',e=>{
         const delta={ArrowUp:1,ArrowRight:1,ArrowDown:-1,ArrowLeft:-1,PageUp:8,PageDown:-8}[e.key];
         if(!delta)return;e.preventDefault();changeVolume(delta);
@@ -2143,11 +2196,8 @@ function render(){
     if(!status)return;
     updateFrequency(status);updateDial(status);updateMeters(status);
     updateChoices(status);updateScope();
-    if(!status.muted)lastVolume=status.volume_db;
-    if(!volumeDragging)updateVolumeDisplay(status.muted?volumeRange()[0]:status.volume_db);
-    $('mute').setAttribute('aria-pressed',String(!!status.muted));
-    $('mute').className='btn mute'+(status.muted?' accent':'');
-    $('mute').textContent=status.muted?'UNMUTE':'MUTE';
+    updateVolumeDisplay();
+    if(!status.muted&&!volumeDragging&&!volumePending)lastVolume=status.volume_db;
     $('tune-down').textContent=`− ${curStep()} kHz`;
     $('tune-up').textContent=`+ ${curStep()} kHz`;
     $('tune-input').placeholder=isMHz()?'MHz':'kHz';
@@ -2162,7 +2212,6 @@ function render(){
     $('agc-value').textContent=status.agc_value;
     $('squelch-value').textContent=status.squelch_mode===3?('Fixed '+status.squelch_level):['Off','Pot','Auto'][status.squelch_mode]||'—';
     $('bfo-value').textContent=status.fine_hz||0;
-    $('vol-readout').textContent=status.muted?'MUTE':(status.volume_db+' dB');
     const wifi=$('wifi-chip');
     wifi.hidden=!status.wifi_active;
     if(status.wifi_active)wifi.textContent='Wi-Fi '+status.wifi_ip;
