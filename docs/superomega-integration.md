@@ -61,5 +61,12 @@ node tools/tests/test_web_presets.cjs
 - 烧录脚本 dry-run 通过，识别新 esptool 的 Python 环境，并计划在 `0x10000` 更新应用。
 - 固件启动标识：`[build] SuperOmega integration upstream=2e84484 built=Dec 31 2026 23:17:36`。
 - 固件 SHA-256：`1cb8f449de3898453ce89dd9bb21541dac5e39825d6e3c0cd11a90ba9a7b536f`。
-- 实机未完成：`/dev/cu.usbserial-1420` 的自动下载握手返回 `No serial data received`，
-  等待手动 BOOT/RST 仍未连接。完整 Flash 备份尚未读取，未写入固件，尚无开机或音频实测结果。
+- 手动 BOOT/RST 后已连接目标 ESP32-D0WD-V3（revision v3.1）。460800 波特率读取中断，
+  重新进入下载模式后，以 115200 波特率完成 4,194,304 字节完整 Flash 备份。
+  备份位于本机忽略目录 `.flash-backups/superomega-before/flash-4mb.bin`，权限 0600，不提交私人设置。
+  备份 SHA-256：`3e294910fe4dc31c66748d702884edb812c4100bed64dbe4006bb3509b50c959`。
+- 从备份解析的分区表与构建产物完全一致。已在 `0x10000` 写入上述应用固件，
+  esptool 返回 `Hash of data verified`；未写入 bootloader、分区表、NVS 或 SPIFFS。
+- 开机验证待完成：RTS 复位后未收到启动日志，后续软件启动尝试也未取得有效响应。
+  需要手动正常重启后继续检查构建标识、Wi-Fi 恢复、Web 台表和字体诊断。
+  尚不能确认开机、音频串流或蓝牙实测通过。
