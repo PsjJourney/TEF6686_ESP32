@@ -150,6 +150,8 @@ void doAF();
 void showPI();
 void showPTY();
 void showPS();
+const char* CurrentPresetName();
+void DrawLocalPresetName(const char* name, unsigned long elapsed);
 void showRadioText();
 void ShowAFEON();
 byte AFCursorCount();

@@ -340,7 +340,7 @@ void readRds() {
                       RDSDropoutColor, RDSDropoutColorSmooth, 16);
           }
 
-          if (!radio.rds.hasLongPS) {
+          if (!radio.rds.hasLongPS && (advancedRDS || !*CurrentPresetName())) {
             PSSprite.fillSprite(BackgroundColor);
             PSSprite.setTextColor(RDSDropoutColor, RDSDropoutColorSmooth, false);
             PSSprite.drawString(PSold, 0, 4);
@@ -382,7 +382,7 @@ void readRds() {
                       advancedRDS ? RDSColorSmooth : RDSDropoutColorSmooth, 16);
           }
 
-          if (!radio.rds.hasLongPS) {
+          if (!radio.rds.hasLongPS && (advancedRDS || !*CurrentPresetName())) {
             PSSprite.fillSprite(BackgroundColor);
             bool psHasCharError = false;
             for (uint8_t i = 0; i < 8; i++) if (psCharErrorOld[i]) { psHasCharError = true; break; }
@@ -653,14 +653,29 @@ void showPTY() {
 static void drawRTString(TFT_eSprite &spr, const String &text, int x, int y, int color, int smooth);
 
 void showPS() {
+  const char* localName = !advancedRDS && !afscreen && !rdsstatscreen ? CurrentPresetName() : "";
+  if (!*localName) DrawLocalPresetName(nullptr, 0);
+  static String localOld;
+  static unsigned long localStarted = 0, localFrame = 0;
+  const bool localChanged = localOld != localName;
+  if (localChanged) {
+    localOld = localName;
+    localStarted = millis();
+    PSold = " "; // Restore the broadcast PS when leaving a local name/frequency/view.
+  }
+  const bool localDraw = *localName && !screenmute && (localChanged || millis() - localFrame >= 40);
+  if (!screenmute && !afscreen && !rdsstatscreen && (localChanged || localDraw)) {
+    tft.fillRect(2, advancedRDS ? 72 : 185, 32, 32, BackgroundColor);
+    tftPrint(ALEFT, *localName ? "LOC" : "PS:", 3, advancedRDS ? 81 : 193, ActiveColor, ActiveColorSmooth, 16);
+  }
   bool psCharErrorChanged = false;
   for (uint8_t i = 0; i < 8; i++) {
     if (psCharErrorOld[i] && !radio.rds.psCharError[i]) { psCharErrorChanged = true; break; }
   }
 
-  if ((radio.rds.stationName != PSold) ||
-      (RDSstatus && psCharErrorChanged) ||
-      (radio.rds.hasLongPS && showlongps)) {
+  if (localChanged || localDraw || (radio.rds.stationName != PSold) ||
+      (!*localName && RDSstatus && psCharErrorChanged) ||
+      (!*localName && radio.rds.hasLongPS && showlongps)) {
 
     if (afscreen) {
       if (!screenmute && radio.rds.stationName != PSold) {                                      // Long PS and error flags would redraw it every pass otherwise
@@ -673,7 +688,10 @@ void showPS() {
         for (uint8_t i = 0; i < 8; i++) psCharErrorOld[i] = true;
       }
     } else if (!rdsstatscreen) {
-      if (radio.rds.hasLongPS && showlongps) {
+      if (*localName) {
+        DrawLocalPresetName(localName, millis() - localStarted);
+        localFrame = millis();
+      } else if (radio.rds.hasLongPS && showlongps) {
         // With RT buffering off the long PS is shown raw, control codes included (discussion #993)
         String longPS = radio.rds.rtbuffer ? radio.rds.stationNameLong : radio.rds.stationNameLongCodes;
         if (showlongps == 2 && radio.rds.stationName.length() > 0) longPS = radio.trimTrailingSpaces(radio.rds.stationName) + " | " + longPS;   // PS and long PS together

@@ -316,7 +316,9 @@
 #define EE_UINT16_WIFI_SUBNET         2296
 #define EE_BYTE_ARS_DISPLAY           2301
 #define EE_BYTE_NTPOFFSET_MIN         2302
-// 2303..2495: former game high-score area; left reserved so no other EEPROM address moves
+// Former game high-score area: 2303..2310 now select preset names; other addresses stay fixed
+#define EE_UINT_PRESET_NAMES_MAGIC    2303  // Commit name-file selection with the preset bytes
+#define EE_UINT_PRESET_NAMES_VERSION  2307
 #define EE_BYTE_PISQUELCH             2431
 #define EE_BYTE_EONTA                 2432
 #define EE_BYTE_FIXEDSQUELCH          2433
@@ -366,7 +368,7 @@ static const char* BWButtonLabelsSSB[] = {"1.5", "2.1", "2.7", "4"};            
 static const char* BWButtonLabelsCW[] = {"0.2", "1.5", "2.1", "2.7"};                // 200 Hz is the filter of the patch
 
 // Memory channel database
-typedef struct {
+typedef struct Preset {
   byte          bw;
   byte          band;
   bool          ms;

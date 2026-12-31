@@ -5,6 +5,7 @@
 #include "rds.h"
 #include "theme_editor.h"
 #include "webremote.h"
+#include "preset_storage.h"
 #include "webremote_html.h"
 #include <WebServer.h>
 
@@ -137,6 +138,7 @@ void handleRemoteStatus() {
   json += ",\"af\":" + String(af);
   json += ",\"antenna\":" + String(_webAntenna);
   json += ",\"memorypos\":" + String(memorypos);
+  json += ",\"local_name\":\"" + jsonEscape(String(CurrentPresetName()), PRESET_NAME_BYTES) + "\"";
   json += ",\"tunemode\":" + String(tunemode);
   // SSB, CW, RTTY, PSK31 and SAM state (all settings of the firmware's bandwidth selector)
   json += ",\"demod\":" + String(demod);
@@ -202,29 +204,24 @@ void handleRemoteStatus() {
   webserver.send(200, "application/json; charset=utf-8", json);
 }
 
-void handleRemotePresets() {
-  String out = "[";
-  bool first = true;
-  for (int i = 0; i < EE_PRESETS_CNT; i++) {
-    if (presets[i].band == BAND_FM && presets[i].frequency == EE_PRESETS_FREQUENCY) continue;
-    if (presets[i].band == BAND_AIR && !AirBandAvailable()) continue;
-    if (!first) out += ",";
-    first = false;
-    bool fm;
-    const char *bname = bandName(presets[i].band, fm);
-    byte d = presets[i].demod;
-    out += "{\"n\":" + String(i) + ",\"band\":\"" + String(bname)
-        + "\",\"freq_khz\":" + String(presetFreqkHz(presets[i]))
-        + ",\"demod\":" + String(d)
-        + ",\"fine\":" + String(d == 255 ? 0 : presets[i].fine)
-        + ",\"ps\":\"" + jsonEscape(String(presets[i].RDSPS), 9) + "\"}";
-  }
-  out += "]";
-  webserver.send(200, "application/json; charset=utf-8", out);
-}
 
 void handleRemoteCmd() {
   String cmd = webserver.arg("cmd");
+  if (cmd.startsWith("~SAVE ") || cmd.startsWith("~DEL ")) {
+    const bool save = cmd.startsWith("~SAVE ");
+    const String digits = cmd.substring(save ? 6 : 5);
+    bool valid = digits.length() > 0 && digits.length() <= 2;
+    for (size_t i = 0; i < digits.length(); ++i) valid &= digits[i] >= '0' && digits[i] <= '9';
+    const int slot = digits.toInt();
+    if (!valid || slot >= EE_PRESETS_CNT) {
+      webserver.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid slot\"}");
+      return;
+    }
+    const bool ok = save ? StoreMemoryPos(slot) : ClearMemoryRange(slot, slot);
+    webserver.send(ok ? 200 : 507, "application/json", ok ? "{\"ok\":true}" :
+                   "{\"ok\":false,\"error\":\"preset could not be saved\"}");
+    return;
+  }
   if (!WebRemoteCommand(cmd)) {
     webserver.send(400, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"invalid command\"}");
     return;
@@ -291,40 +288,8 @@ static String remotePageShell(const char *title, const String &body) {
 }
 
 void handleRemoteMemoryPage() {
-  String items;
-  items.reserve(EE_PRESETS_CNT * 110);
-  items += F("<TR><TH COLSPAN=3 CLASS='HEADING'>Stored stations (99 slots)</TH></TR>");
-  for (int i = 0; i < EE_PRESETS_CNT; i++) {
-    const mem &p = presets[i];
-    char slot[8];
-    snprintf(slot, sizeof(slot), "%02d", i + 1);
-    items += F("<TR><TD CLASS='LABEL' WIDTH='10%'>");
-    items += slot;
-    items += F("</TD><TD>");
-    if (p.band == BAND_FM && p.frequency == EE_PRESETS_FREQUENCY) {
-      items += F("&nbsp;---&nbsp;</TD><TD></TD></TR>");
-      continue;
-    }
-    bool isFM;
-    const char *bname = bandName(p.band, isFM);
-    unsigned int kHz = presetFreqkHz(p);
-    items += isFM ? String(kHz / 1000.0, 1) + " MHz " : String(kHz) + " kHz ";
-    items += bname;
-    items += F("</TD><TD><BUTTON CLASS='SMALLBTN' ONCLICK=\"memCmd('~MEM ");
-    items += String(i);
-    items += F("')\">Tune</BUTTON> <BUTTON CLASS='SMALLBTN' ONCLICK=\"memCmd('~DEL ");
-    items += String(i);
-    items += F("')\">Clear</BUTTON></TD></TR>");
-  }
-  String body = F("<H1>TEF6686 Memory</H1><TABLE COLUMNS=3>");
-  body += items;
-  body += F("</TABLE><SCRIPT>"
-            "function memCmd(c){fetch('/api/cmd',{method:'POST',"
-            "body:new URLSearchParams({cmd:c})}).then(function(r){"
-            "if(r.ok)location.href=c.indexOf('~DEL ')===0?'/memory':'/remote'})}"
-            "</SCRIPT>");
-  webserver.sendHeader("Cache-Control", "no-store");
-  webserver.send(200, "text/html; charset=utf-8", remotePageShell("TEF6686 Memory", body));
+  webserver.sendHeader("Location", "/remote#memory");
+  webserver.send(302, "text/plain", "");
 }
 
 void handleRemoteConfigPage() {
@@ -422,7 +387,13 @@ Base URL: http://<device-ip>  (the remote UI is at /remote)
 ## Endpoints
 - GET  /api/status  — JSON status: band, freq_khz, freq_hz, demod, signal (dBuV*10),
   usn, bw_raw, volume_db, muted, ps, rt, rds, stereo, memorypos, wifi_ip, etc.
-- GET  /api/presets — JSON array of occupied memory slots: n (0..98), band, freq_khz, ps.
+- GET  /api/presets — occupied memory slots; ?all=1 includes all 99 slots.
+  Fields: n (0..98), occupied, revision, band, freq_hz, freq_khz, demod, fine, bw, stereo, pi, ps, name.
+- GET  /api/preset-options — supported bands and their current frequency limits in Hz.
+- POST /api/presets — form fields action=save, n, revision, band, freq_hz, name (up to 16 Unicode characters).
+  Delete with action=delete, n, revision. Use the revision returned by GET to avoid overwriting newer edits.
+  HTTP 200 confirms persistence; 409 means a stale revision; 507 means storage failed.
+  Editing a slot does not tune the radio. Names are web aliases separate from RDS PS.
 - POST /api/cmd     — application/x-www-form-urlencoded body `cmd=<command>`.
 - POST /api/scan    — start sweep: start,end,step,am (start/end/step in 10x kHz for FM/OIRT,
   kHz for AM); `stop=1` stops. GET /api/scan returns active/done/total/points [[freq, dBuV*10],...].

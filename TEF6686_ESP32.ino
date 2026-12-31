@@ -4,6 +4,7 @@
 #include <WiFiClient.h>
 #include <EEPROM.h>
 #include "src/settings_storage.h"
+#include "src/preset_storage.h"
 #include <Wire.h>
 #include <math.h>
 #include <ESP32Time.h>              // https://github.com/fbiego/ESP32Time
@@ -862,6 +863,7 @@ void setup() {
   tft.fillScreen(BackgroundColor);
 
   SPIFFS.begin(false);  // Never erase the logbook or imported logos on a mount error.
+  BeginPresetNames();
 
   RestoreMainSprites();
 
@@ -1180,10 +1182,30 @@ void AttakyKeyEvents() {
 }
 #endif
 
+static void LogRDSDiagnostics() {
+  static unsigned long lastLog = 0;
+  const unsigned long now = millis();
+  if (now - lastLog < 5000) return;
+  lastLog = now;
+  // Do not mix diagnostics into the legacy USB / XDR-GTK / RDS Spy protocols.
+  if (USBmode || XDRGTKUSB || RDSSPYUSB) return;
+  if (band >= BAND_GAP) {
+    Serial.printf("[rds] band=%u inactive (RDS reader only runs on FM/OIRT)\n", unsigned(band));
+    return;
+  }
+  Serial.printf("[rds] dial_kHz=%lu band=%u level10=%d low_threshold=%d low_gate=%u ui_pause=%u screenmute=%u spectrum=%u max_errors=%u\n",
+                (unsigned long)((frequency + ConverterSet * 100) * 10 + radio.getKHz(frequency)), unsigned(band),
+                int(SStatus), int(LowLevelSet), unsigned(SStatus / 10 <= LowLevelSet && !screenmute && radio.rds.correctPI == 0),
+                unsigned(BWtune || freqkeypadtune || freqBandPicker || menu), unsigned(screenmute),
+                unsigned(spectrumvisible), unsigned(showrdserrors));
+  radio.logRDSDiagnostics();
+}
+
 void loop() {
   morseStep();
   AboutTick();
   wifiPoll();
+  LogRDSDiagnostics();
   if (SpectrumLoop()) return;                                                                   // Sweep in progress or input taken by the spectrum view
   radio.amOnly = band == BAND_LW || band == BAND_MW;
   radio.updateLevel();
@@ -1725,6 +1747,51 @@ void loop() {
   if (screensaverset > 0 && !screensavertriggered && !BWtune && !freqkeypadtune && !freqBandPicker && !menu && millis() >= screensavertimer + 1000 * screensaverOptions[screensaverset]) WakeToSleep(true);
 }
 
+const char* CurrentPresetName() {
+  uint32_t hz;
+  if (band == BAND_FM || band == BAND_OIRT) {
+    const unsigned int f = band == BAND_FM ? frequency : frequency_OIRT;
+    hz = f * 10000u + radio.getKHz(f) * 1000u;
+  } else {
+    unsigned int f;
+    switch (band) {
+      case BAND_LW: f = frequency_LW; break;
+      case BAND_MW: f = frequency_MW; break;
+      case BAND_SW: f = frequency_SW; break;
+      case BAND_AIR: f = frequency_AIR; break;
+      default: return "";
+    }
+    hz = f * 1000u + ((FineActive() || AirFineMode()) ? radio.fine * 10u : 0u);
+  }
+  return FindPresetName(band, hz, tunemode == TUNE_MEM ? memorypos : -1);
+}
+
+void DrawLocalPresetName(const char* name, unsigned long elapsed) {
+  // Retain only the font metrics (no pixel buffer) while a local name is visible.
+  // This avoids allocating/freeing the Chinese glyph tables on every scroll frame
+  // when the rest of the UI uses an English font.
+  static FontSprite fontKeeper(&tft);
+  if (!name) {
+    if (fontKeeper.fontLoaded) fontKeeper.unloadFont();
+    return;
+  }
+  if (!fontKeeper.fontLoaded) fontKeeper.loadFont(FONT16_CHS);
+  // Always use the Chinese font for local aliases, also with an English UI.
+  // Keep the 150x32 PS sprite; long names scroll without byte-wise UTF-8 slicing.
+  PSSprite.loadFont(FONT16_CHS);
+  PSSprite.fillSprite(BackgroundColor);
+  PSSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
+  const int width = PSSprite.textWidth(name);
+  int x = 0;
+  if (width > 150) {
+    const unsigned long position = elapsed % (1800u + (width + 24u) * 40u);
+    if (position > 1800) x = -int((position - 1800) / 40);
+  }
+  PSSprite.drawString(name, x, 7);
+  if (width > 150 && x < 0) PSSprite.drawString(name, x + width + 24, 7);
+  PSSprite.loadFont(language == LANGUAGE_CHS ? FONT28_CHS : FONT28);
+}
+
 void GetData() {
   if (!afscreen && !rdsstatscreen) ShowSignalLevel();
   RotaryTune();
@@ -1979,11 +2046,7 @@ void BANDBUTTONPress() {
     ShowFreq(0);
   } else {
     if (memorystore) {
-      EEPROM.writeByte(memorypos + EE_PRESETS_BAND_START, BAND_FM);
-      EEPROM.writeUInt((memorypos * 4) + EE_PRESETS_FREQUENCY_START, EE_PRESETS_FREQUENCY);
-      EEPROM.commit();
-      presets[memorypos].band = BAND_FM;
-      presets[memorypos].frequency = EE_PRESETS_FREQUENCY;
+      if (!ClearMemoryRange(memorypos, memorypos)) return;
       memorystore = false;
       cueBack();
       ShowTuneMode();
@@ -5909,7 +5972,10 @@ bool DefaultSettings(bool preserveWiFi) {
     }
   }
 
+  EEPROM.writeUInt(EE_UINT_PRESET_NAMES_MAGIC, 0);
+  EEPROM.writeUInt(EE_UINT_PRESET_NAMES_VERSION, 0);
   if (!CommitSettings("defaults", true)) return false;
+  ResetPresetNamesCache();
 
   handleCreateNewLogbook();
   return true;
@@ -6569,92 +6635,28 @@ void doBandToggle() {
   screensavertimer = millis();
 }
 
-void StoreMemoryPos(uint8_t _pos) {
-  EEPROM.writeByte(_pos + EE_PRESETS_BAND_START, band);
-  byte presetBW = BWset;                                                                        // With the mode, so SSB keeps its own filter
-  presets[_pos].demod = band == BAND_SW || band == BAND_AIR ? Demod() : 255;
-  presets[_pos].fine = FineActive() ? radio.fine : 0;
-  EEPROM.writeByte(_pos + EE_PRESET_BW_START, presetBW);
-  EEPROM.writeByte(_pos + EE_PRESET_DEMOD_START, presets[_pos].demod == 255 ? 0 : presets[_pos].demod + 1);
-  EEPROM.writeByte(_pos + EE_PRESET_FINE_START, presets[_pos].fine);
-  EEPROM.writeByte(_pos + EE_PRESET_MS_START, StereoToggle);
-  if (band == BAND_FM) {
-    EEPROM.writeUInt((_pos * 4) + EE_PRESETS_FREQUENCY_START, frequency);
-  } else if (band == BAND_OIRT) {
-    EEPROM.writeUInt((_pos * 4) + EE_PRESETS_FREQUENCY_START, frequency_OIRT);
-  } else if (band == BAND_LW) {
-    EEPROM.writeUInt((_pos * 4) + EE_PRESETS_FREQUENCY_START, frequency_LW);
-  } else if (band == BAND_MW) {
-    EEPROM.writeUInt((_pos * 4) + EE_PRESETS_FREQUENCY_START, frequency_MW);
-#ifdef HAS_AIR_BAND
-  } else if (band == BAND_AIR) {
-    EEPROM.writeUInt((_pos * 4) + EE_PRESETS_FREQUENCY_START, frequency_AIR);
-#endif
-  } else {
-    EEPROM.writeUInt((_pos * 4) + EE_PRESETS_FREQUENCY_START, frequency_SW);
+bool StoreMemoryPos(uint8_t _pos) {
+  mem value{};
+  value.band = band;
+  value.bw = BWset;
+  value.ms = StereoToggle;
+  value.demod = band == BAND_SW || band == BAND_AIR ? Demod() : 255;
+  value.fine = FineActive() ? radio.fine : 0;
+  switch (band) {
+    case BAND_FM: value.frequency = frequency; break;
+    case BAND_OIRT: value.frequency = frequency_OIRT; break;
+    case BAND_LW: value.frequency = frequency_LW; break;
+    case BAND_MW: value.frequency = frequency_MW; break;
+    case BAND_AIR: value.frequency = frequency_AIR; break;
+    default: value.frequency = frequency_SW; break;
   }
-
-  presets[_pos].band = band;
-  presets[_pos].bw = presetBW;
-  presets[_pos].ms = StereoToggle;
-
-  String stationName = radio.rds.stationName;
-  char stationNameCharArray[10];
-  stationName.toCharArray(stationNameCharArray, sizeof(stationNameCharArray));
-  size_t nameLength = strlen(stationNameCharArray);
-
-  for (size_t y = 0; y < 9; y++) {
-    presets[_pos].RDSPS[y] = (y < nameLength) ? stationNameCharArray[y] : '\0';
-    EEPROM.writeByte((_pos * 9) + y + EE_PRESETS_RDSPS_START, presets[_pos].RDSPS[y]);
-  }
-
-  for (int y = 0; y < 5; y++) {
-    presets[_pos].RDSPI[y] = radio.rds.picode[y];
-    EEPROM.writeByte((_pos * 5) + y + EE_PRESETS_RDSPI_START, presets[_pos].RDSPI[y]);
-  }
-
-  EEPROM.commit();
-
-  if (band == BAND_FM) {
-    presets[_pos].frequency = frequency;
-  } else if (band == BAND_OIRT) {
-    presets[_pos].frequency = frequency_OIRT;
-  } else if (band == BAND_LW) {
-    presets[_pos].frequency = frequency_LW;
-  } else if (band == BAND_MW) {
-    presets[_pos].frequency = frequency_MW;
-#ifdef HAS_AIR_BAND
-  } else if (band == BAND_AIR) {
-    presets[_pos].frequency = frequency_AIR;
-#endif
-  } else {
-    presets[_pos].frequency = frequency_SW;
-  }
+  radio.rds.stationName.toCharArray(value.RDSPS, sizeof(value.RDSPS));
+  memcpy(value.RDSPI, radio.rds.picode, sizeof(value.RDSPI) - 1);
+  return SavePreset(_pos, value, "");
 }
 
-void ClearMemoryRange(uint8_t start, uint8_t stop) {
-  for (uint8_t pos = start; pos <= stop; pos++) {
-    EEPROM.writeByte(pos + EE_PRESETS_BAND_START, BAND_FM);
-    EEPROM.writeUInt((pos * 4) + EE_PRESETS_FREQUENCY_START, EE_PRESETS_FREQUENCY);
-    EEPROM.writeByte(pos + EE_PRESET_BW_START, 0);
-    EEPROM.writeByte(pos + EE_PRESET_MS_START, 1);
-
-    for (int y = 0; y < 9; y++) {
-      EEPROM.writeByte((pos * 9) + y + EE_PRESETS_RDSPS_START, '\0');
-      presets[pos].RDSPS[y] = '\0';
-    }
-
-    for (int y = 0; y < 5; y++) {
-      EEPROM.writeByte((pos * 5) + y + EE_PRESETS_RDSPI_START, '\0');
-      presets[pos].RDSPI[y] = '\0';
-    }
-
-    presets[pos].band = BAND_FM;
-    presets[pos].frequency = EE_PRESETS_FREQUENCY;
-    presets[pos].demod = 255;
-    EEPROM.writeByte(pos + EE_PRESET_DEMOD_START, 0);
-    EEPROM.commit();
-  }
+bool ClearMemoryRange(uint8_t start, uint8_t stop) {
+  return DeletePresets(start, stop);
 }
 
 void Touch_IRQ_Handler() {

@@ -724,6 +724,7 @@ class TEF6686 {
     uint16_t TestAF();
     void TestAFEON();
     void readRDS(byte showrdserrors);
+    void logRDSDiagnostics(); // Read-only snapshot; caller controls rate and serial ownership.
     void SetFreq(uint16_t frequency, byte kHz = 0);                                             // FM in 10 kHz, plus 0 to 9 kHz
     bool getDeviation(uint16_t &deviation);
     bool setMPX(bool on);

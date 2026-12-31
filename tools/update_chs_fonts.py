@@ -9,6 +9,7 @@ docs/Noto-CJK-LICENSE.txt; the original font header and glyphs are preserved.
 
 import argparse
 import ast
+import json
 from pathlib import Path
 import re
 import struct
@@ -23,6 +24,11 @@ def ui_characters():
         raise ValueError("Simplified Chinese language block not found")
     strings = re.findall(r'"(?:\\.|[^"\\])*"', block.group())
     return {ord(c) for s in strings for c in ast.literal_eval(s) if ord(c) > 32}
+
+
+def station_characters():
+    db = json.loads((ROOT / 'data/stations/jiangzhehu.json').read_text())
+    return {ord(c) for r in db['stations'] for c in r['name'] if ord(c) > 32}
 
 
 def read_font(path):
@@ -98,9 +104,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--font", type=Path, help="Append missing glyphs from Noto Sans CJK SC")
     args = parser.parse_args()
-    required = ui_characters()
     failed = False
     for size in (16, 28):
+        required = ui_characters() | (station_characters() if size == 16 else set())
         path = ROOT / f"src/FONT{size}_CHS.h"
         glyphs = read_font(path)[4]
         missing = required - glyphs.keys()
@@ -112,7 +118,7 @@ def main():
             print(f"{path.name}: missing {''.join(map(chr, sorted(missing)))}")
             failed = True
         else:
-            print(f"{path.name}: all {len(required)} UI characters covered (including 频)")
+            print(f"{path.name}: all {len(required)} required UI/station characters covered")
     return int(failed)
 
 

@@ -18,6 +18,60 @@ static bool rdsRawActive = false;
 static bool rdsFullSearch = false;
 static unsigned long rdsRawTimer = 0;
 
+// Diagnostic counters only: never feed logged/cached values back into the decoder.
+// Reset on tuning as well as clearRDS(), including AF changes that retain display text.
+static struct {
+  unsigned long started, calls, words, empty, ioErrors, lost, groups;
+  unsigned long good[4], types;
+  uint16_t last[4];
+  uint8_t errors;
+  bool pi, ps, pty, rt64, rt32;
+} rdsDiag = {};
+
+static void ResetRDSDiagnostics() {
+  rdsDiag = {};
+  rdsDiag.started = millis();
+}
+
+// Broadcast text may contain control characters. Keep each field on one log line.
+static void PrintRDSText(const char* label, const char* value) {
+  Serial.printf("[rds] %s=\"", label);
+  for (const unsigned char* p = reinterpret_cast<const unsigned char*>(value); *p; ++p) {
+    if (*p < 0x20 || *p == 0x7f) Serial.printf("\\x%02X", unsigned(*p));
+    else {
+      if (*p == '"' || *p == '\\') Serial.write('\\');
+      Serial.write(*p);
+    }
+  }
+  Serial.println("\"");
+}
+
+void TEF6686::logRDSDiagnostics() {
+  Serial.printf("[rds] age_ms=%lu calls=%lu raw32=%lu empty=%lu io_errors=%lu lost=%lu sync=%u groups=%lu\n",
+                millis() - rdsDiag.started, rdsDiag.calls, rdsDiag.words, rdsDiag.empty,
+                rdsDiag.ioErrors, rdsDiag.lost, unsigned(rdsRaw.synced()), rdsDiag.groups);
+  Serial.printf("[rds] good_ABCD=%lu/%lu/%lu/%lu group_mask=%08lX pi_locked=%u rx_PI_PS_PTY_RT64_RT32=%u/%u/%u/%u/%u\n",
+                rdsDiag.good[0], rdsDiag.good[1], rdsDiag.good[2], rdsDiag.good[3], rdsDiag.types,
+                unsigned(rds.piLocked), unsigned(rdsDiag.pi), unsigned(rdsDiag.ps),
+                unsigned(rdsDiag.pty), unsigned(rdsDiag.rt64), unsigned(rdsDiag.rt32));
+  if (rdsDiag.groups) {
+    Serial.printf("[rds] last_ABCD=%04X/%04X/%04X/%04X errors_ABCD=%u/%u/%u/%u\n",
+                  unsigned(rdsDiag.last[0]), unsigned(rdsDiag.last[1]), unsigned(rdsDiag.last[2]), unsigned(rdsDiag.last[3]),
+                  unsigned((rdsDiag.errors >> 6) & 3), unsigned((rdsDiag.errors >> 4) & 3),
+                  unsigned((rdsDiag.errors >> 2) & 3), unsigned(rdsDiag.errors & 3));
+  }
+  // These are the current display values; PI/PS can originate from a stored preset.
+  // The rx flags above indicate which fields the decoder updated since tune/reset.
+  PrintRDSText("display.PI", rds.picode);
+  PrintRDSText("display.PS", rds.stationName.c_str());
+  Serial.printf("[rds] PTY_code=%u (32=unknown) region=%u ID_mode=%s\n",
+                unsigned(rds.stationTypeCode), unsigned(rds.region), rds.region ? "derived" : "disabled");
+  PrintRDSText("display.PTY", rds.stationType);
+  PrintRDSText("display.RT64", rds.stationText.c_str());
+  PrintRDSText("display.RT32", rds.stationText32.c_str());
+  PrintRDSText("derived.ID", rds.stationIDtext.c_str());
+}
+
 static void UseTunerRDS() {
   if (rdsRawActive) devTEF_Radio_Set_RDS(rdsFullSearch);
   rdsRawActive = false;
@@ -445,6 +499,7 @@ void TEF6686::SetFreq(uint16_t frequency, byte kHz) {
   Data_Accelerator = fast;
   devTEF_Radio_Tune_To(frequency);
   rdsRaw.clear();
+  ResetRDSDiagnostics();
   currentfreq = ((frequency + 5) / 10) * 10;
   currentfreq2 = frequency;
   deviationQuiet = millis() + 150;                                                              // The first window after a tune can hold a jump of the demodulator
@@ -1204,8 +1259,13 @@ bool TEF6686::readRDSRaw() {
     bool fast = Data_Accelerator;
     Data_Accelerator = true;
     for (byte i = 0; i < 10; i++) {
-      if (!devTEF_Radio_Get_RDS_Raw(&stat, &bits) || !bitRead(stat, 15)) break;
-      if (bitRead(stat, 14)) rdsRaw.reset();                                                       // Bits were lost
+      if (!devTEF_Radio_Get_RDS_Raw(&stat, &bits)) { rdsDiag.ioErrors++; break; }
+      if (!bitRead(stat, 15)) { rdsDiag.empty++; break; }
+      rdsDiag.words++;
+      if (bitRead(stat, 14)) {
+        rdsDiag.lost++;
+        rdsRaw.reset();                                                                         // Bits were lost
+      }
       rdsRaw.add(bits);
     }
     Data_Accelerator = fast;
@@ -1220,11 +1280,19 @@ bool TEF6686::readRDSRaw() {
   rds.rdsD = group.block[3];
   rds.rdsErr = (uint16_t)group.errors << 8;
   if (rdsRaw.sure(rds.rdsA)) rds.rdsErr &= 0x3FFF;                                                // Came out of many groups together
+  rdsDiag.groups++;
+  rdsDiag.errors = rds.rdsErr >> 8;
+  for (byte i = 0; i < 4; ++i) {
+    rdsDiag.last[i] = group.block[i];
+    if (((rdsDiag.errors >> (6 - i * 2)) & 3) <= 1) rdsDiag.good[i]++;
+  }
+  if (((rdsDiag.errors >> 4) & 3) <= 1) rdsDiag.types |= 1UL << (rds.rdsB >> 11);
   rds.rdsStat = (1 << 9) | (1 << 15);                                                             // From scratch: TestAF() can leave other bits behind
   return true;
 }
 
 void TEF6686::readRDS(byte showrdserrors) {
+  rdsDiag.calls++;
   if (!rdsRawActive) UseRawRDS();
   if (readRDSRaw()) processRDSGroup(showrdserrors);
 }
@@ -1263,6 +1331,7 @@ void TEF6686::processRDSGroup(byte showrdserrors) {
     }
 
     if (!rdsAerrorThreshold || (rds.pierrors && !errorfreepi)) {
+      rdsDiag.pi = true;
       if (piold == 0 || rds.rdsA != piold) {
         piold = rds.rdsA;
         rds.picode[0] = (rds.rdsA >> 12) & 0xF;
@@ -1491,6 +1560,7 @@ void TEF6686::processRDSGroup(byte showrdserrors) {
               RDScharConverter(psChars, PStext, sizeof(PStext) / sizeof(wchar_t), (underscore > 0 ? true : false));
               String utf8String = convertToUTF8(PStext);
               rds.stationName = extractUTF8Substring(utf8String, 0, 8, (underscore > 0 ? true : false));
+              rdsDiag.ps = true;
               ps_process = true;
             }
 
@@ -1503,6 +1573,7 @@ void TEF6686::processRDSGroup(byte showrdserrors) {
 
           if (!rdsBerrorThreshold) {
             rds.stationTypeCode = (rds.rdsB >> 5) & 0x1F;
+            rdsDiag.pty = true;
             if (rds.region == 0) strcpy(rds.stationType, PTY_EU[rds.stationTypeCode]); else strcpy(rds.stationType, PTY_USA[rds.stationTypeCode]);
 
             rds.hasTA = (bitRead(rds.rdsB, 4));
@@ -2084,6 +2155,7 @@ void TEF6686::processRDSGroup(byte showrdserrors) {
               rds.stationText = convertToUTF8(RTtext);
               rds.stationText = extractUTF8Substring(rds.stationText, 0, endmarkerRT64, underscore > 1);
               rds.stationText = trimTrailingSpaces(rds.stationText);
+              rdsDiag.rt64 = true;
               rds.stationTextCodes = rds.rtbuffer ? "" : rtWithCodes(rt_buffer, 64, underscore > 1);
             }
 
@@ -2133,6 +2205,7 @@ void TEF6686::processRDSGroup(byte showrdserrors) {
             rds.stationText32 = convertToUTF8(RTtext);
             rds.stationText32 = extractUTF8Substring(rds.stationText32, 0, endmarkerRT32, underscore > 1);
             rds.stationText32 = trimTrailingSpaces(rds.stationText32);
+            rdsDiag.rt32 = true;
             rds.stationText32Codes = rds.rtbuffer ? "" : rtWithCodes(rt_buffer32, 32, underscore > 1);
           }
         } break;
@@ -2670,6 +2743,7 @@ void TEF6686::addAFBPair(uint16_t hf, uint16_t af, bool regional) {
 }
 
 void TEF6686::clearRDS (bool fullsearchrds) {
+  ResetRDSDiagnostics();
   rdsFullSearch = fullsearchrds;
   rdsRaw.clear();
   rds.piBuffer.clear();

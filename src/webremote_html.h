@@ -394,18 +394,38 @@ h2 {
 .memory { display: flex; flex-direction: column; gap: 8px; }
 .memory h2 { margin: 0; }
 .count { color: var(--accent); margin-left: 6px; }
-.memory-form { display: flex; gap: 6px; align-items: flex-end; }
-.memory-form label { display: flex; flex-direction: column; gap: 2px; width: 68px; font: 0.62rem var(--font-mono); color: var(--text-dim); }
-.memory-form label.grow { flex: 1; width: auto; min-width: 0; }
+.memory-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.memory-editor { width: min(460px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; }
+.shortcuts.memory-editor form { text-align: left; }
+.memory-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; border: 0; padding: 0; margin: 16px 0; min-width: 0; }
+.memory-fields label { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 0.85rem; }
+.memory-fields .wide { grid-column: 1 / -1; }
+.memory-fields .field { width: 100%; min-width: 0; font-size: 16px; }
+.memory-hint { color: var(--text-dim); font-size: 0.78rem; line-height: 1.6; margin: 8px 0; }
+.memory-error { color: var(--danger); font-size: 0.85rem; line-height: 1.5; margin: 8px 0; }
+.memory-error:empty { display: none; }
+.station-catalog { width: min(680px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; }
+.catalog-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; text-align: left; }
+.catalog-filters label { display: flex; flex-direction: column; gap: 5px; }
+.catalog-filters .wide { grid-column: 1 / -1; }
+.catalog-list { list-style: none; padding: 0; margin: 12px 0; text-align: left; }
+.catalog-list li { padding: 12px 0; border-top: 1px solid var(--border); }
+.catalog-list strong { display: block; overflow-wrap: anywhere; }
+.catalog-list p { margin: 5px 0; overflow-wrap: anywhere; }
+.catalog-list a { color: var(--accent); }
 .memory-box { overflow-y: auto; max-height: 340px; }
 .memory-list { list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .memory-list li { display: flex; gap: 4px; }
+.preset-check { display: flex; align-items: center; gap: 8px; padding: 8px 4px; cursor: pointer; }
+.preset-check input { width: 20px; height: 20px; flex-shrink: 0; accent-color: var(--accent); }
+.batch-results { list-style: none; padding: 0; text-align: left; font-size: 0.85rem; max-height: 45dvh; overflow-y: auto; }
+.batch-results li { padding: 8px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 
 .recall {
     flex: 1;
     min-width: 0;
     display: grid;
-    grid-template-columns: 22px auto 30px minmax(0, 1fr);
+    grid-template-columns: 22px minmax(0, 1fr) 32px;
     gap: 7px;
     text-align: left;
     font-weight: 400;
@@ -414,7 +434,7 @@ h2 {
 .slot { color: var(--text-dim); }
 .mem-freq { font-weight: 700; white-space: nowrap; }
 .mem-mode { color: var(--warn); font-size: 0.7rem; }
-.mem-name { color: var(--snr); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mem-name { grid-column: 2 / -1; color: var(--snr); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .clear { font-size: 1.1rem; color: var(--text-dim); }
 .memory-empty { padding: 16px; text-align: center; color: var(--text-dim); }
 
@@ -794,11 +814,18 @@ h2 {
 
             <section class="panel memory tab-memory" aria-labelledby="h-mem">
                 <h2 id="h-mem">Memory <span class="count" id="memory-count"></span></h2>
-                <form class="memory-form" id="memory-form">
-                    <label>SLOT<input type="number" id="memory-slot" class="field" min="1" max="99" required data-mem></label>
-                    <label class="grow">NAME<input type="text" id="memory-name" class="field" maxlength="9" placeholder="optional" autocomplete="off" data-mem></label>
-                    <button class="btn accent" type="submit" data-mem>SAVE</button>
-                </form>
+                <div class="memory-actions">
+                    <button class="btn accent" type="button" id="memory-new">新增电台</button>
+                    <button class="btn" type="button" id="memory-refresh">刷新台表</button>
+                    <button class="btn" type="button" id="catalog-open">江浙沪台库</button>
+                </div>
+                <div class="memory-actions">
+                    <button class="btn" type="button" id="memory-select-all">全选已存台</button>
+                    <button class="btn" type="button" id="memory-select-none" disabled>清空选择</button>
+                    <button class="btn" type="button" id="memory-delete-selected" disabled>批量删除</button>
+                    <button class="btn" type="button" id="memory-review-batch" hidden>核对上次结果</button>
+                </div>
+                <p class="memory-hint" id="memory-selected" aria-live="polite">已选 0 台</p>
                 <div class="memory-box">
                     <ul class="memory-list" id="memory-list"></ul>
                     <p class="memory-empty" id="memory-empty">Loading…</p>
@@ -814,6 +841,64 @@ h2 {
         <button type="button" class="btn" data-tab="bands" aria-pressed="false">Bands</button>
         <button type="button" class="btn" data-tab="memory" aria-pressed="false">Memory</button>
     </nav>
+
+    <dialog class="shortcuts station-catalog" id="catalog-dialog" aria-labelledby="catalog-title">
+        <h2 id="catalog-title">江浙沪 FM 台库</h2>
+        <p class="memory-hint" id="catalog-notice"></p>
+        <div class="catalog-filters">
+            <label>省市<select class="field" id="catalog-province"><option value="">全部</option><option>江苏</option><option>浙江</option><option>上海</option></select></label>
+            <label>地区<select class="field" id="catalog-city"><option value="">全部</option></select></label>
+            <label class="wide">台名 / 区县 / 频率<input class="field" id="catalog-search" type="search" placeholder="例如 苏州、交通、103.7" autocomplete="off"></label>
+        </div>
+        <p class="memory-hint" id="catalog-count" aria-live="polite"></p>
+        <div class="memory-actions">
+            <button class="btn" type="button" id="catalog-select-filtered">全选筛选结果</button>
+            <button class="btn" type="button" id="catalog-select-none" disabled>清空选择</button>
+            <button class="btn accent" type="button" id="catalog-save-selected" disabled>批量存台</button>
+            <button class="btn" type="button" id="catalog-review-batch" hidden>核对上次结果</button>
+        </div>
+        <p class="memory-hint" id="catalog-selected" aria-live="polite"></p>
+        <p class="memory-hint">选择跨页、跨筛选保留。按台库顺序填入空槽，每条占 1 槽，同频记录分别保存。</p>
+        <ul class="catalog-list" id="catalog-list"></ul>
+        <div class="memory-actions">
+            <button class="btn" type="button" id="catalog-prev">上一页</button>
+            <button class="btn" type="button" id="catalog-next">下一页</button>
+            <button class="btn" type="button" id="catalog-export">导出筛选结果 CSV</button>
+            <button class="btn" type="button" id="catalog-close">关闭</button>
+        </div>
+    </dialog>
+
+    <dialog class="shortcuts memory-editor" id="batch-dialog" aria-labelledby="batch-title">
+        <h2 id="batch-title">批量操作</h2>
+        <p class="memory-hint">逐条保存；遇到错误停止，已完成的条目保留。完成前请保持页面打开。</p>
+        <p class="memory-hint" id="batch-progress" role="status"></p>
+        <p class="memory-error" id="batch-error" role="alert"></p>
+        <ul class="batch-results" id="batch-results"></ul>
+        <div class="memory-actions">
+            <button class="btn accent" type="button" id="batch-refresh" hidden>刷新核对结果</button>
+            <button class="btn" type="button" id="batch-close">关闭</button>
+        </div>
+    </dialog>
+
+    <dialog class="shortcuts memory-editor" id="memory-dialog" aria-labelledby="memory-title">
+        <h2 id="memory-title">新增电台</h2>
+        <form id="memory-form">
+            <fieldset class="memory-fields" id="memory-fields">
+                <label class="wide">槽位<select class="field" id="memory-slot" required></select></label>
+                <label>波段<select class="field" id="memory-band" required></select></label>
+                <label><span>频率（<span id="memory-unit">MHz</span>）</span><input class="field" id="memory-frequency" inputmode="decimal" autocomplete="off" required placeholder="例如 99.8"></label>
+                <label class="wide">自定义名称（最多16字）<input class="field" id="memory-name" maxlength="32" autocomplete="off" placeholder="例如：上海交通广播"></label>
+            </fieldset>
+            <p class="memory-hint" id="memory-range"></p>
+            <p class="memory-hint" id="memory-source"></p>
+            <p class="memory-hint">保存后可从台表点击收听。名称留空时显示 RDS 台名。</p>
+            <p class="memory-error" id="memory-error" role="alert"></p>
+            <div class="memory-actions">
+                <button class="btn accent" type="submit" id="memory-save">保存</button>
+                <button class="btn" type="button" id="memory-cancel">取消</button>
+            </div>
+        </form>
+    </dialog>
 
     <dialog class="shortcuts settings" id="settings-dialog" aria-labelledby="h-settings">
         <h2 id="h-settings">All Settings</h2>
@@ -979,6 +1064,10 @@ const BANDS=['FM','OIRT','LW','MW','SW','AIR'];
 
 let status=null, online=false, history=[], pollTimer=null, toastTimer=null;
 let volumeDragging=false, lastVolume=0, memoryJson='';
+let memorySlots=[], memoryOptions=null, memoryEditing=false, memoryBusy=false, memoryBase=null;
+let stationCatalog=null, catalogPage=0;
+const memorySelected=new Map(), catalogSelected=new Set();
+let batchUncertain=null;
 let sweep=null, view=null, sweepRun=null, sweepStopAsked=false, hoverIndex=null;
 let lastDemodSig='', lastBwSig='';
 const isNumber=v=>v!==null&&v!==undefined&&v!==''&&!isNaN(Number(v));
@@ -1033,7 +1122,7 @@ function updateFrequency(data){
         el.innerHTML=[...value].map(c=>`<span class="${/\d/.test(c)?'freq-digit':'freq-separator'}">${c}</span>`).join('');
     }
     $('frequency-unit').textContent=value===DASH?'':(mhz?'MHz':'kHz');
-    $('station-name').textContent=(data.ps||data.rt||(data.text_active&&data.text_shown?data.decode_details:'')||DASH);
+    $('station-name').textContent=(data.local_name?('本地 · '+data.local_name):(data.ps||data.rt||(data.text_active&&data.text_shown?data.decode_details:'')||DASH));
 }
 function updateDial(data){
     const r=BAND_RANGES[data.band]||[0,100];
@@ -1293,7 +1382,7 @@ function initFrequencyEditor(){
 }
 function initWheel(){
     document.addEventListener('wheel',e=>{
-        if(e.target.closest('#spectrum,#settings-dialog,.memory-box'))return;
+        if(e.target.closest('#spectrum,dialog,.memory-box'))return;
         if(e.target.closest('input,select'))return;
         if(!status||!online)return;
         e.preventDefault();tuneByStep(e.deltaY<0?1:-1);
@@ -1606,48 +1695,357 @@ function initScope(){
 }
 
 // ---- Memory ----
+const memoryMHz=b=>['FM','OIRT','AIR'].includes(b);
 function presetText(p){
-    if(p.demod!==255&&p.fine&&(p.band==='SW'||p.band==='AIR')){
-        return (p.freq_khz+p.fine/100).toFixed(p.fine%10?2:1)+(p.ps?' '+p.ps:'');
-    }
-    return ((p.band==='FM'||p.band==='OIRT'||p.band==='AIR')?(p.freq_khz/1000).toFixed(1):String(p.freq_khz))+(p.ps?' '+p.ps:'');
+    const hz=p.freq_hz===undefined?p.freq_khz*1000+(p.demod===255?0:(p.fine||0)*10):p.freq_hz;
+    return String(hz/(memoryMHz(p.band)?1000000:1000));
 }
-function loadMemory(){
-    return fetch('/api/presets').then(r=>r.json()).then(list=>{
-        const json=JSON.stringify(list);if(json===memoryJson)return;memoryJson=json;
-        $('memory-count').textContent=list.length;
-        $('memory-empty').hidden=list.length>0;
-        const ul=$('memory-list');ul.innerHTML='';
-        list.forEach(p=>{
-            const li=document.createElement('li');
-            const recall=document.createElement('button');
-            recall.type='button';recall.className='btn recall';
-            recall.setAttribute('aria-current',String(p.n===status.memorypos));
-            recall.innerHTML=`<span class="slot">${p.n+1}</span><span class="mem-freq">${presetText(p)}</span>`+
-                `<span class="mem-mode">${p.band}</span><span class="mem-name">${p.ps||''}</span>`;
-            recall.onclick=()=>cmd('~MEM '+p.n);
-            const del=document.createElement('button');
-            del.type='button';del.className='btn clear';del.textContent='×';del.title='Delete slot '+(p.n+1);
-            del.onclick=()=>{if(confirm('删除第 '+(p.n+1)+' 个存储频道？'))cmd('~DEL '+p.n).then(loadMemory)};
-            li.append(recall,del);ul.append(li);
+async function memoryRequest(url,fields){
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+    try{
+        let r,data;
+        try{r=await fetch(url,{...(fields?{method:'POST',body:new URLSearchParams(fields)}:{cache:'no-store'}),signal:controller.signal})}
+        catch(e){throw memoryRequestError(fields?'连接中断或超时，无法确认保存结果；请刷新台表核对':'无法读取台表，请检查连接',!!fields)}
+        try{data=await r.json()}catch(e){throw memoryRequestError('设备响应不完整，请刷新台表核对',!!fields)}
+        if(!data||typeof data!=='object')throw memoryRequestError('设备响应无效，请刷新台表核对',!!fields);
+        if(!r.ok||data.ok===false)throw memoryRequestError(data.error||('请求失败：HTTP '+r.status),!!fields&&data.ok!==false);
+        return data;
+    }finally{clearTimeout(timer)}
+}
+function memoryRequestError(message,uncertain=false){
+    const e=new Error(message);e.uncertain=uncertain;return e;
+}
+function syncMemorySelection(){
+    $('memory-selected').textContent='已选 '+memorySelected.size+' 台';
+    $('memory-select-all').disabled=memoryBusy||!memorySlots.some(p=>p.occupied);
+    $('memory-select-none').disabled=memoryBusy||!memorySelected.size;
+    $('memory-delete-selected').disabled=memoryBusy||!memorySelected.size;
+}
+function syncCatalogSelection(){
+    const visible=stationCatalog?catalogMatches().filter(r=>catalogSelected.has(r.id)).length:0;
+    $('catalog-selected').textContent='已选 '+catalogSelected.size+' 条（当前筛选 '+visible+' 条）';
+    $('catalog-select-filtered').disabled=memoryBusy||!stationCatalog||!catalogMatches().length;
+    $('catalog-select-none').disabled=memoryBusy||!catalogSelected.size;
+    $('catalog-save-selected').disabled=memoryBusy||!catalogSelected.size;
+}
+function setMemoryBusy(value){
+    memoryBusy=value;
+    for(const id of ['memory-new','memory-refresh','catalog-open','autoscan','catalog-close','batch-close','batch-refresh'])$(id).disabled=value;
+    document.querySelectorAll('#memory-list button,#memory-list input,#catalog-list button,#catalog-list input').forEach(el=>el.disabled=value);
+    for(const id of ['memory-review-batch','catalog-review-batch']){$(id).hidden=!batchUncertain;$(id).disabled=value}
+    syncMemorySelection();syncCatalogSelection();
+}
+function selectionCheckbox(checked,title,change){
+    const label=document.createElement('label'),input=document.createElement('input');
+    label.className='preset-check';input.type='checkbox';input.checked=checked;input.disabled=memoryBusy;
+    input.setAttribute('aria-label',title);input.addEventListener('change',()=>change(input.checked));
+    label.append(input);return label;
+}
+function renderMemory(){
+    const list=memorySlots.filter(p=>p.occupied);
+    for(const n of memorySelected.keys())if(!list.some(p=>p.n===n))memorySelected.delete(n);
+    $('memory-count').textContent=list.length+' / 99';
+    $('memory-empty').hidden=list.length>0;
+    $('memory-empty').textContent='尚未存台，点击“新增电台”手动添加';
+    const ul=$('memory-list');ul.replaceChildren();
+    list.forEach(p=>{
+        const li=document.createElement('li');
+        const recall=document.createElement('button');
+        recall.type='button';recall.className='btn recall';
+        recall.title='收听第 '+(p.n+1)+' 台';
+        recall.setAttribute('aria-current',String(!!status&&p.n===status.memorypos));
+        for(const [cls,value] of [['slot',p.n+1],['mem-freq',presetText(p)],['mem-mode',p.band],['mem-name',p.name||p.ps||'未命名']]){
+            const span=document.createElement('span');span.className=cls;span.textContent=value;recall.append(span);
+        }
+        recall.onclick=()=>cmd('~MEM '+p.n);
+        const edit=document.createElement('button');
+        edit.type='button';edit.className='btn';edit.textContent='编辑';edit.title='编辑第 '+(p.n+1)+' 台';
+        edit.onclick=()=>openMemory(p.n);
+        const del=document.createElement('button');
+        del.type='button';del.className='btn clear';del.textContent='×';del.title='删除第 '+(p.n+1)+' 台';
+        del.onclick=()=>deleteMemory(p,del);
+        const check=selectionCheckbox(memorySelected.has(p.n),'选择第 '+(p.n+1)+' 台',checked=>{
+            if(checked)memorySelected.set(p.n,{...p});else memorySelected.delete(p.n);
+            syncMemorySelection();
         });
-    }).catch(()=>{$('memory-empty').hidden=false;$('memory-empty').textContent='Memory list is not available'});
+        recall.disabled=edit.disabled=del.disabled=memoryBusy;
+        li.append(check,recall,edit,del);ul.append(li);
+    });
+    syncMemorySelection();
 }
-function saveMemory(){
-    const slot=parseInt($('memory-slot').value,10);
-    if(!(slot>=1&&slot<=99))return;
-    cmd('~SAVE '+(slot-1)).then(loadMemory);
-    $('memory-slot').value='';
+async function loadMemory(){
+    try{
+        const list=await memoryRequest('/api/presets?all=1');
+        if(!Array.isArray(list)||list.length!==99||new Set(list.map(p=>p&&p.n)).size!==99||
+            !list.every(p=>p&&Number.isInteger(p.n)&&p.n>=0&&p.n<99&&Number.isInteger(p.revision)&&
+                typeof p.occupied==='boolean'&&typeof p.name==='string'))throw new Error('台表不完整，请刷新重试');
+        list.sort((a,b)=>a.n-b.n);
+        memorySlots=list;
+        const json=JSON.stringify(list);
+        if(json!==memoryJson||!$('memory-empty').hidden){memoryJson=json;renderMemory()}
+        return list;
+    }catch(e){$('memory-empty').hidden=false;$('memory-empty').textContent=e.message;throw e}
+}
+function memoryRange(){
+    const b=$('memory-band').value, mhz=memoryMHz(b), divisor=mhz?1000000:1000;
+    const limits=memoryOptions.bands.find(p=>p.band===b);
+    $('memory-unit').textContent=mhz?'MHz':'kHz';
+    $('memory-frequency').placeholder=mhz?'例如 99.8':'例如 1008';
+    $('memory-range').textContent=limits?'当前范围：'+limits.min_hz/divisor+' – '+limits.max_hz/divisor+' '+(mhz?'MHz':'kHz'):'';
+}
+async function openMemory(slot,catalogStation){
+    if(memoryBusy||$('memory-dialog').open)return;
+    setMemoryBusy(true);
+    try{
+        await loadMemory();
+        memoryOptions=await memoryRequest('/api/preset-options');
+        memoryEditing=Number.isInteger(slot);
+        const target=memoryEditing?memorySlots.find(p=>p.n===slot):(memorySlots.find(p=>!p.occupied)||memorySlots[0]);
+        memoryBase={...target};
+        const select=$('memory-slot');select.replaceChildren();
+        memorySlots.forEach(p=>{const option=document.createElement('option');option.value=p.n;
+            option.textContent=String(p.n+1).padStart(2,'0')+' · '+(p.occupied?(p.name||p.ps||p.band+' '+presetText(p)):'空槽位');select.append(option)});
+        select.value=target.n;select.disabled=memoryEditing;
+        const bands=$('memory-band');bands.replaceChildren();
+        memoryOptions.bands.forEach(p=>{const option=document.createElement('option');option.value=option.textContent=p.band;bands.append(option)});
+        bands.value=memoryEditing?target.band:(status&&memoryOptions.bands.some(p=>p.band===status.band)?status.band:'FM');
+        $('memory-frequency').value=memoryEditing?presetText(target):'';
+        $('memory-name').value=memoryEditing?target.name:'';
+        $('memory-source').textContent='';
+        if(catalogStation){
+            if(!memoryOptions.bands.some(p=>p.band===catalogStation.band))throw new Error('设备不支持该波段');
+            bands.value=catalogStation.band;
+            $('memory-frequency').value=String(catalogStation.freq_hz/1000000);
+            $('memory-name').value=catalogStation.name;
+            $('memory-source').textContent='台库参考：'+catalogStation.program+'；'+catalogStatus(catalogStation)+'。请核对频率和名称后保存。';
+        }
+        $('memory-title').textContent=memoryEditing?'编辑第 '+(target.n+1)+' 台':'新增电台';
+        $('memory-error').textContent='';
+        memoryRange();
+        $('memory-dialog').showModal();
+        (memoryEditing?$('memory-name'):$('memory-frequency')).focus();
+    }catch(e){toast(e.message,'error')}
+    finally{setMemoryBusy(false)}
+}
+function memoryFrequencyHz(){
+    const value=$('memory-frequency').value.trim(), digits=memoryMHz($('memory-band').value)?6:3;
+    if(!/^\d+(?:\.\d+)?$/.test(value))throw new Error('请输入有效频率');
+    const [whole,fraction='']=value.split('.');
+    if(fraction.length>digits&&/[1-9]/.test(fraction.slice(digits)))throw new Error('频率小数位过多');
+    const hz=Number(whole)*10**digits+Number(fraction.slice(0,digits).padEnd(digits,'0'));
+    if(!Number.isSafeInteger(hz)||hz<=0||hz>4294967295)throw new Error('频率超出范围');
+    return hz;
+}
+async function saveMemory(){
+    if(memoryBusy||!memoryBase||!$('memory-form').reportValidity())return;
+    $('memory-error').textContent='';
+    try{
+        const name=$('memory-name').value.trim();
+        if([...name].length>16||new TextEncoder().encode(name).length>64||/[\u0000-\u001f\u007f-\u009f]/u.test(name))throw new Error('名称最多16个字，且不能包含控制字符');
+        const hz=memoryFrequencyHz();
+        if(!memoryEditing&&memoryBase.occupied&&!confirm('第 '+(memoryBase.n+1)+' 槽已有电台，确认替换？'))return;
+        setMemoryBusy(true);
+        $('memory-fields').disabled=$('memory-save').disabled=$('memory-cancel').disabled=true;
+        $('memory-save').textContent='正在保存…';
+        const result=await memoryRequest('/api/presets',{action:'save',n:memoryBase.n,revision:memoryBase.revision,
+            band:$('memory-band').value,freq_hz:hz,name});
+        memorySlots=memorySlots.map(p=>p.n===result.preset.n?result.preset:p);
+        memoryJson=JSON.stringify(memorySlots);renderMemory();
+        $('memory-dialog').close();
+        toast('第 '+(result.preset.n+1)+' 台已保存','success');
+    }catch(e){$('memory-error').textContent=e.message}
+    finally{
+        setMemoryBusy(false);$('memory-fields').disabled=$('memory-save').disabled=$('memory-cancel').disabled=false;
+        $('memory-save').textContent='保存';
+    }
+}
+async function deleteMemory(p,button){
+    if(memoryBusy||!confirm('删除第 '+(p.n+1)+' 台？'))return;
+    setMemoryBusy(true);button.disabled=true;
+    try{
+        const result=await memoryRequest('/api/presets',{action:'delete',n:p.n,revision:p.revision});
+        memorySlots=memorySlots.map(entry=>entry.n===p.n?result.preset:entry);
+        memoryJson=JSON.stringify(memorySlots);renderMemory();toast('已删除第 '+(p.n+1)+' 台','success');
+    }catch(e){toast(e.message,'error')}
+    finally{setMemoryBusy(false);button.disabled=false}
+}
+
+// Every request retains its original slot revision. Never refresh a stale deletion's
+// revision or retry an uncertain POST automatically: either can change user intent.
+async function batchMemory(action){
+    if(memoryBusy||$('memory-dialog').open)return;
+    if(batchUncertain){
+        if(!$('batch-dialog').open)$('batch-dialog').showModal();
+        $('batch-error').textContent='上次操作结果尚未确认，请先点击“刷新核对结果”。';return;
+    }
+    const selected=action==='save'?stationCatalog.stations.filter(r=>catalogSelected.has(r.id)):
+        [...memorySelected.values()].sort((a,b)=>a.n-b.n);
+    if(!selected.length)return;
+    if(action==='delete'&&!confirm('删除已选 '+selected.length+' 台（槽位 '+selected.map(p=>p.n+1).join('、')+'）？'))return;
+    setMemoryBusy(true);
+    $('batch-title').textContent=action==='save'?'批量存台':'批量删除';
+    $('batch-progress').textContent='正在检查台表…';$('batch-error').textContent='';
+    $('batch-results').replaceChildren();$('batch-refresh').hidden=true;
+    if(!$('batch-dialog').open)$('batch-dialog').showModal();
+    try{
+        await loadMemory();
+        let plan;
+        if(action==='save'){
+            const free=memorySlots.filter(p=>!p.occupied);
+            if(selected.length>free.length)throw new Error('空间不足：已选 '+selected.length+' 条，空槽只有 '+free.length+' 个。请减少选择或先删除已存台；本次未写入。');
+            const options=await memoryRequest('/api/preset-options');
+            for(const r of selected){
+                const band=options.bands.find(b=>b.band===r.band);
+                if(!band||r.freq_hz<band.min_hz||r.freq_hz>band.max_hz)
+                    throw new Error(r.name+'（'+r.freq_hz/1000000+' MHz）超出设备当前波段范围；本次未写入。');
+            }
+            plan=selected.map((r,i)=>({p:{...free[i]},r,action}));
+        }else{
+            const changed=selected.filter(p=>!memorySlots[p.n].occupied||memorySlots[p.n].revision!==p.revision);
+            if(changed.length)throw new Error('第 '+changed.map(p=>p.n+1).join('、')+' 槽已变更。请关闭后取消勾选，核对并重新选择；本次未删除。');
+            plan=selected.map(p=>({p,action}));
+        }
+        for(const item of plan){
+            const target=item.r||item.p;
+            item.label='第 '+(item.p.n+1)+' 槽 · '+(target.name||target.ps||'未命名')+' · '+presetText(target)+' '+(memoryMHz(target.band)?'MHz':'kHz');
+            item.row=document.createElement('li');item.row.textContent=item.label+'：未执行';
+            $('batch-results').append(item.row);
+        }
+        let done=0;
+        for(const item of plan){
+            $('batch-progress').textContent='正在'+(action==='save'?'保存':'删除')+' '+(done+1)+' / '+plan.length+'，已完成 '+done+' 条';
+            item.row.textContent=item.label+'：处理中…';
+            try{
+                const fields={action,n:item.p.n,revision:item.p.revision};
+                if(item.r)Object.assign(fields,{band:item.r.band,freq_hz:item.r.freq_hz,name:item.r.name});
+                const result=await memoryRequest('/api/presets',fields);
+                if(result.ok!==true||!result.preset||result.preset.n!==item.p.n||!Number.isInteger(result.preset.revision)||!batchMatches(item,result.preset))
+                    throw memoryRequestError('设备返回结果不完整，无法确认本条结果',true);
+                memorySlots[item.p.n]=result.preset;
+                if(item.r)catalogSelected.delete(item.r.id);else memorySelected.delete(item.p.n);
+                item.row.textContent=item.label+'：'+(action==='save'?'已保存':'已删除');done++;
+                memoryJson=JSON.stringify(memorySlots);renderMemory();
+                syncCatalogSelection();
+            }catch(e){
+                item.row.textContent=item.label+'：'+(e.uncertain?'结果待核对':'失败')+' · '+e.message;
+                if(e.uncertain){batchUncertain={...item,completed:done,total:plan.length};$('batch-refresh').hidden=false}
+                $('batch-progress').textContent='已完成 '+done+' 条，'+(e.uncertain?'结果待核对':'失败')+' 1 条，未执行 '+(plan.length-done-1)+' 条';
+                $('batch-error').textContent=e.uncertain?'操作已停止。请刷新核对本条结果后再继续，避免重复操作。':'操作已停止，已完成的条目保留。失败及未执行的条目仍勾选，可核对后继续。';
+                return;
+            }
+        }
+        $('batch-progress').textContent='已完成 '+done+' / '+plan.length+' 条';
+    }catch(e){$('batch-progress').textContent='未执行';$('batch-error').textContent=e.message}
+    finally{
+        setMemoryBusy(false);renderMemory();if(stationCatalog)renderCatalog();
+    }
+}
+function batchMatches(item,p){
+    return item.action==='delete'?p.occupied===false&&p.name==='':
+        p.occupied===true&&p.band===item.r.band&&p.freq_hz===item.r.freq_hz&&p.name===item.r.name;
+}
+async function reviewBatch(){
+    if(memoryBusy||!batchUncertain)return;
+    setMemoryBusy(true);
+    try{
+        await loadMemory();
+        const item=batchUncertain,p=memorySlots[item.p.n];
+        const matches=batchMatches(item,p);
+        if(matches){
+            item.row.textContent=item.label+'：刷新确认当前'+(item.action==='save'?'已保存':'已删除');
+            if(item.r)catalogSelected.delete(item.r.id);else memorySelected.delete(item.p.n);
+            $('batch-error').textContent='当前槽位与目标一致，已取消该条选择。其余未执行条目仍保留，请关闭后继续。';
+        }else{
+            item.row.textContent=item.label+'：刷新后当前为 '+(p.occupied?(p.name||p.ps||'未命名')+' · '+p.band+' '+presetText(p):'空槽');
+            $('batch-error').textContent='当前槽位与目标不同，请核对后再操作。批量删除需取消勾选并重新选择已变更槽位。';
+        }
+        $('batch-progress').textContent='原批次已完成 '+item.completed+' 条，本条当前与目标'+(matches?'一致':'不同')+'，未执行 '+(item.total-item.completed-1)+' 条';
+        batchUncertain=null;$('batch-refresh').hidden=true;
+        renderMemory();if(stationCatalog)renderCatalog();
+    }catch(e){$('batch-error').textContent=e.message+'；核对未完成，请恢复连接后重试。'}
+    finally{setMemoryBusy(false)}
+}
+
+// The catalog is an offline reference, separate from the receiver's 99 writable slots.
+function catalogStatus(r){return r.status==='official_list'?'官方名录，更新日期未标，未实收核验':'参考资料，待核验'}
+function catalogMatches(){
+    const province=$('catalog-province').value,city=$('catalog-city').value,q=$('catalog-search').value.trim().toLowerCase();
+    return stationCatalog.stations.filter(r=>(!province||r.province===province)&&(!city||r.city===city)&&
+        (!q||[r.name,r.program,r.city,r.district,String(r.freq_hz/1000000)].join(' ').toLowerCase().includes(q)));
+}
+function catalogCities(){
+    const province=$('catalog-province').value,select=$('catalog-city');
+    select.replaceChildren(new Option('全部',''));
+    [...new Set(stationCatalog.stations.filter(r=>!province||r.province===province).map(r=>r.city))]
+        .sort((a,b)=>a.localeCompare(b,'zh')).forEach(city=>select.add(new Option(city,city)));
+}
+function renderCatalog(){
+    const matches=catalogMatches(),pageSize=40;
+    catalogPage=Math.max(0,Math.min(catalogPage,Math.ceil(matches.length/pageSize)-1));
+    $('catalog-count').textContent=matches.length+' 条 · 第 '+(catalogPage+1)+' / '+Math.max(1,Math.ceil(matches.length/pageSize))+' 页';
+    $('catalog-prev').disabled=catalogPage===0;
+    $('catalog-next').disabled=(catalogPage+1)*pageSize>=matches.length;
+    $('catalog-export').disabled=matches.length===0;
+    const list=$('catalog-list');list.replaceChildren();
+    matches.slice(catalogPage*pageSize,(catalogPage+1)*pageSize).forEach(r=>{
+        const li=document.createElement('li'),title=document.createElement('strong'),meta=document.createElement('p'),provenance=document.createElement('p');
+        const source=stationCatalog.sources.find(s=>s.id===r.source_id);
+        title.textContent=(r.freq_hz/1000000)+' MHz · '+r.name;
+        meta.className=provenance.className='memory-hint';
+        meta.textContent=[r.province,r.city,r.district,r.program].filter(Boolean).join(' · ');
+        provenance.textContent=catalogStatus(r)+' · 资料采集 '+source.retrieved_on+' · ';
+        const link=document.createElement('a');link.textContent=source.title;
+        const url=new URL(source.url);
+        if(['https:','http:'].includes(url.protocol)){link.href=url.href;link.target='_blank';link.rel='noopener noreferrer'}
+        provenance.append(link);
+        const save=document.createElement('button');save.type='button';save.className='btn';save.textContent='存入台表';
+        save.onclick=()=>openMemory(undefined,r);
+        save.disabled=memoryBusy;
+        const check=selectionCheckbox(catalogSelected.has(r.id),'选择 '+r.name+' '+r.freq_hz/1000000+' MHz',checked=>{
+            if(checked)catalogSelected.add(r.id);else catalogSelected.delete(r.id);
+            syncCatalogSelection();
+        });
+        check.append(title);
+        li.append(check,meta,provenance,save);list.append(li);
+    });
+    syncCatalogSelection();
+}
+async function openCatalog(){
+    if(memoryBusy||$('catalog-dialog').open)return;
+    $('catalog-open').disabled=true;
+    try{
+        if(!stationCatalog){
+            const r=await fetch('/api/station-catalog',{cache:'no-cache'});
+            if(!r.ok)throw new Error('无法读取内置台库：HTTP '+r.status);
+            const data=await r.json();
+            if(data.schema_version!==1||!Array.isArray(data.stations)||!Array.isArray(data.sources))throw new Error('台库格式不受支持');
+            stationCatalog=data;catalogCities();
+        }
+        $('catalog-notice').textContent=stationCatalog.notice+' 选中记录后可编辑并存入 99 个槽位，不会自动调台。';
+        renderCatalog();$('catalog-dialog').showModal();
+    }catch(e){toast(e.message||'台库读取失败，请重试','error')}
+    finally{$('catalog-open').disabled=false}
+}
+function exportCatalog(){
+    const rows=[['省市','地区','区县','波段','频率MHz','台名','节目原名','资料状态','来源','采集日期','核验日期']];
+    catalogMatches().forEach(r=>{
+        const s=stationCatalog.sources.find(s=>s.id===r.source_id);
+        rows.push([r.province,r.city,r.district,r.band,r.freq_hz/1000000,r.name,r.program,catalogStatus(r),s.url,s.retrieved_on,r.verified_on||'']);
+    });
+    const cell=v=>'"'+String(v).replace(/^[=+@\-]/,"'$&").replace(/"/g,'""')+'"';
+    const blob=new Blob(['\ufeff'+rows.map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
+    const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='江浙沪台库-'+stationCatalog.snapshot_date+'.csv';a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 async function autoScan(){
-    if(!online||!status||sweepRun)return;
+    if(memoryBusy||!online||!status||sweepRun)return;
     if(!confirm('Auto-scan the current band and save found stations to free memory slots?'))return;
     const isfm=isMHz();
     const [bmin,bmax]=BAND_RANGES[status.band]||[87500,108000];
     const step=isfm?100:(bmax-bmin>15000?5:bmax-bmin>3000?20:5);
     const count=Math.floor((bmax-bmin)/step)+1;
     const range={start:bmin,end:bmin+(count-1)*step,step,am:!isfm};
-    $('autoscan').disabled=true;
+    setMemoryBusy(true);
     toast('Auto-scanning '+status.band+' → memory…','seeking',0);
     try{
         let levels=[];
@@ -1677,13 +2075,13 @@ async function autoScan(){
             if(slot>=99)break;
             used.add(slot);
             await cmd('T'+(range.start+i*range.step));
-            await cmd('~SAVE '+slot);
+            await memoryRequest('/api/cmd',{cmd:'~SAVE '+slot});
             saved++;slot++;
         }
         await loadMemory();
         toast('Auto-scan done: '+saved+' station(s) saved','success');
     }catch(e){toast('Auto-scan failed: '+(e.message||e),'error')}
-    finally{$('autoscan').disabled=false;schedulePoll(0)}
+    finally{setMemoryBusy(false);schedulePoll(0)}
 }
 
 // ---- SSB / extra settings ----
@@ -1818,7 +2216,8 @@ document.addEventListener('DOMContentLoaded',()=>{
     ['spectrum','history'].forEach(id=>resized.observe($(id)));
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});
     setInterval(drawHistory,1000);
-    loadMemory();poll();
+    loadMemory().catch(()=>{});poll();
+    if(location.hash==='#memory')document.querySelector('.tabs [data-tab="memory"]').click();
 });
 function bindEvents(){
     document.querySelectorAll('[data-seek]').forEach(b=>b.addEventListener('click',()=>seekStation(b.dataset.seek)));
@@ -1827,6 +2226,38 @@ function bindEvents(){
     $('mute').addEventListener('click',toggleMute);
     $('tune-form').addEventListener('submit',e=>{e.preventDefault();tuneToFreq()});
     $('memory-form').addEventListener('submit',e=>{e.preventDefault();saveMemory()});
+    $('memory-new').addEventListener('click',()=>openMemory());
+    $('memory-select-all').addEventListener('click',()=>{
+        if(memoryBusy)return;
+        memorySlots.filter(p=>p.occupied).forEach(p=>{if(!memorySelected.has(p.n))memorySelected.set(p.n,{...p})});renderMemory();
+    });
+    $('memory-select-none').addEventListener('click',()=>{if(!memoryBusy){memorySelected.clear();renderMemory()}});
+    $('memory-delete-selected').addEventListener('click',()=>batchMemory('delete'));
+    $('catalog-select-filtered').addEventListener('click',()=>{if(!memoryBusy){catalogMatches().forEach(r=>catalogSelected.add(r.id));renderCatalog()}});
+    $('catalog-select-none').addEventListener('click',()=>{if(!memoryBusy){catalogSelected.clear();renderCatalog()}});
+    $('catalog-save-selected').addEventListener('click',()=>batchMemory('save'));
+    for(const id of ['memory-review-batch','catalog-review-batch'])$(id).addEventListener('click',()=>{
+        if(!memoryBusy&&!$('batch-dialog').open)$('batch-dialog').showModal();
+    });
+    $('batch-refresh').addEventListener('click',reviewBatch);
+    $('batch-close').addEventListener('click',()=>{if(!memoryBusy)$('batch-dialog').close()});
+    $('batch-dialog').addEventListener('cancel',e=>{if(memoryBusy)e.preventDefault()});
+    $('catalog-open').addEventListener('click',openCatalog);
+    $('catalog-close').addEventListener('click',()=>{if(!memoryBusy)$('catalog-dialog').close()});
+    $('catalog-dialog').addEventListener('cancel',e=>{if(memoryBusy)e.preventDefault()});
+    $('catalog-province').addEventListener('change',()=>{catalogPage=0;catalogCities();renderCatalog()});
+    for(const id of ['catalog-city','catalog-search'])$(id).addEventListener('input',()=>{catalogPage=0;renderCatalog()});
+    $('catalog-prev').addEventListener('click',()=>{catalogPage--;renderCatalog()});
+    $('catalog-next').addEventListener('click',()=>{catalogPage++;renderCatalog()});
+    $('catalog-export').addEventListener('click',exportCatalog);
+    $('memory-refresh').addEventListener('click',async()=>{
+        if(memoryBusy)return;setMemoryBusy(true);
+        try{await loadMemory()}catch(e){toast(e.message,'error')}finally{setMemoryBusy(false)}
+    });
+    $('memory-band').addEventListener('change',memoryRange);
+    $('memory-slot').addEventListener('change',()=>{memoryBase={...memorySlots.find(p=>p.n===Number($('memory-slot').value))}});
+    $('memory-cancel').addEventListener('click',()=>{if(!memoryBusy)$('memory-dialog').close()});
+    $('memory-dialog').addEventListener('cancel',e=>{if(memoryBusy)e.preventDefault()});
 }
 </script>
 </body>

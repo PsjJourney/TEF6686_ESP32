@@ -1,3 +1,4 @@
+#include "preset_storage.h"
 #include "comms.h"
 #include "constants.h"
 #include "gui.h"
@@ -459,35 +460,20 @@ void Communication() {
                   }
 
                   if (error == 0) {
-                    error |= (1 << 7);
-                    memorypos = mempos;
-                    presets[mempos].band = memband;
-                    presets[mempos].frequency = memfreq;
-                    presets[mempos].bw = membw;
-                    presets[mempos].ms = memms;
-                    presets[mempos].demod = 255;                                // The mode of the band
-                    EEPROM.writeByte(mempos + EE_PRESET_DEMOD_START, 0);
-
-                    EEPROM.writeByte(mempos + EE_PRESETS_BAND_START, memband);
-                    EEPROM.writeByte(mempos + EE_PRESET_BW_START, membw);
-                    EEPROM.writeByte(mempos + EE_PRESET_MS_START, memms);
-                    EEPROM.writeUInt((mempos * 4) + EE_PRESETS_FREQUENCY_START, memfreq);
-
-                    for (int i = 0; i < 5; i++) {
-                      presets[mempos].RDSPI[i] = rdsPi[i];
-                      EEPROM.writeByte((mempos * 5) + i + EE_PRESETS_RDSPI_START, rdsPi[i]);
+                    mem value{};
+                    value.band = memband;
+                    value.frequency = memfreq;
+                    value.bw = membw;
+                    value.ms = memms;
+                    value.demod = 255;
+                    memcpy(value.RDSPI, rdsPi, sizeof(value.RDSPI));
+                    rdsPs.toCharArray(value.RDSPS, sizeof(value.RDSPS));
+                    if (SavePreset(mempos, value, "")) {
+                      memorypos = mempos;
+                      error |= (1 << 7);
+                    } else {
+                      error |= (1 << 6); // Persistent storage failure; no success bit.
                     }
-
-                    for (int i = 0; i < 9; i++) {
-                      if (i < 8 && i < (int)rdsPs.length()) {                 // Byte 8 is the terminator
-                        presets[mempos].RDSPS[i] = rdsPs.charAt(i);
-                      } else {
-                        presets[mempos].RDSPS[i] = '\0';
-                      }
-                      EEPROM.writeByte((mempos * 9) + i + EE_PRESETS_RDSPS_START, presets[mempos].RDSPS[i]);
-                    }
-
-                    EEPROM.commit();
                   }
                   Serial.print("S:" + String(error, DEC) + "\n");
                 }
@@ -529,7 +515,7 @@ void Communication() {
   }
 }
 
-extern void StoreMemoryPos(uint8_t _pos);
+extern bool StoreMemoryPos(uint8_t _pos);
 
 // Apply a "~SET <key> <value>" command coming from the built-in web remote.
 // Only firmware settings that have no XDR-GTK equivalent are handled here; every
@@ -1414,6 +1400,9 @@ static void wifiStartServices() {
     webserver.on("/remote", handleRemote);
     webserver.on("/api/status", HTTP_GET, handleRemoteStatus);
     webserver.on("/api/presets", HTTP_GET, handleRemotePresets);
+    webserver.on("/api/presets", HTTP_POST, handleRemotePresetSave);
+    webserver.on("/api/preset-options", HTTP_GET, handleRemotePresetOptions);
+    webserver.on("/api/station-catalog", HTTP_GET, handleStationCatalog);
     webserver.on("/api/cmd", HTTP_POST, handleRemoteCmd);
     webserver.on("/api/scan", HTTP_ANY, handleRemoteScan);
     webserver.on("/memory", HTTP_GET, handleRemoteMemoryPage);

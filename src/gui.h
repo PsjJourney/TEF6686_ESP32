@@ -315,7 +315,8 @@ extern uint16_t tftTextWidth(const String & text, uint8_t fontsize);
 extern void setAutoSpeedSPI();
 extern void showAutoSquelch(bool mode);
 extern uint8_t doAutoMemory(uint16_t startfreq, uint16_t stopfreq, uint8_t startmem, uint8_t stopmem, bool rdsonly, uint8_t doublepi);
-extern void ClearMemoryRange(uint8_t start, uint8_t stop);
+extern bool ClearMemoryRange(uint8_t start, uint8_t stop);
+extern bool StoreMemoryPos(uint8_t slot);
 extern bool handleCreateNewLogbook();
 #include "MenuImage.h"
 
