@@ -9,6 +9,7 @@
 #include <WiFi.h>
 #include <Hash.h>
 #include "WiFiConnect.h"
+#include "webguard.h"
 
 extern bool advancedRDS;
 extern void ResetBatteryIndicator();
@@ -118,7 +119,7 @@ extern WiFiClient RemoteClient;
 void TcpPrint(const String &text);  // non-blocking output to the TCP client
 extern WiFiUDP Udp;
 extern WiFiServer Server;
-extern WebServer webserver;
+extern RadioWebServer webserver;
 
 void Communication();
 void XDRGTKRoutine();

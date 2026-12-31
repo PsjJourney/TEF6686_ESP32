@@ -6,7 +6,7 @@
 #include <WiFi.h>
 #include <FS.h>
 using fs::FS;
-#include <WebServer.h>
+#include "webguard.h"
 #include <SPIFFS.h>
 #include "TEF668X.h"
 
@@ -31,7 +31,7 @@ extern const char* resetReasonText;
 extern IPAddress remoteip;
 
 extern TEF6686 radio;
-extern WebServer webserver;
+extern RadioWebServer webserver;
 extern WiFiUDP Udp;
 
 void handleRoot();

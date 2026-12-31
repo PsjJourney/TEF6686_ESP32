@@ -22,7 +22,7 @@ Poll() → SpectrumLoop() → loop()
 这些估算不能保证后续分配一定成功：前面的分配会改变空闲块布局，Wi-Fi 等任务也可能分配内存。
 本次直接故障是位图偏移表分配失败后仍被写入；日志不足以区分具体由碎片、其他任务占用或其他内存问题造成。
 
-## 修复
+## 原修复（`b2090a3`）
 
 - 在项目内解析编译进 Flash 的 VLW 字体，逐项检查七个数组的真实分配结果，
   不再调用字体库的未检查分配路径。完整加载后才发布给绘图对象。
@@ -42,9 +42,21 @@ Poll() → SpectrumLoop() → loop()
 - `No core dump partition found` 表示没有可保存转储的分区；崩溃后的转储配置报错
   不是此调用栈中的空指针写入位置。本修复不改变分区或清空台表。
 
-## 验证
+## SuperOmega 合并后的实现
 
-`tools/tests/test_fonts.py` 编译实际 `src/tft_panel.cpp`，使用可注入失败的堆适配器，
+合并分支采用 Flash 中的压缩字体和字形指标，`LoadSharedFont()` 不再为七个指标数组
+分配堆内存，因此上述分配失败路径已消除。绘图对象直接共享只读的 Flash 指标，卸载只
+清除自身指针；加载无效字体或超出容量时也先清除旧引用。中文字体由合并前的字库重新
+压缩，保留新增的界面和台名字符。
+
+当前 `tools/tests/test_fonts.py` 提取并编译生产代码中的加载器和解码器，启用
+AddressSanitizer / UndefinedBehaviorSanitizer。它将十种字体的字形数、指标和像素 CRC
+与 `8fe1e37` 的原始字库基准逐一比较，并检查共享引用、切换、卸载、空字体及容量边界。
+基准保存在 `tools/tests/font_reference.json`，不依赖测试时安装 TFT_eSPI。
+
+## 原修复的验证记录
+
+原修复的 `tools/tests/test_fonts.py` 编译实际 `src/tft_panel.cpp`，使用可注入失败的堆适配器，
 并启用 AddressSanitizer / UndefinedBehaviorSanitizer。覆盖每项分配失败、IRAM 回退、
 部分分配清理、重试、共享所有权、同字体重复加载及超出缓存容量时的释放。
 

@@ -2,17 +2,20 @@
 #pragma GCC diagnostic ignored "-Wunused-variable"
 
 #include "config.h"
+extern volatile uint32_t loopBeat;                                                                  // See audio.cpp: who looks at the buttons is not stuck
 #ifdef ATTAKY
 #include "attaky.h"                                                                             // Keys, touch and fuel gauge over I2C
 #define VOL_MIN                     ATTAKY_VOL_MIN
 #define VOL_MAX                     ATTAKY_VOL_MAX
 #else
-#define ReadButton(pin)             digitalRead(pin)                                            // Buttons are plain GPIO on the reference hardware
+#define ReadButton(pin)             (loopBeat = millis() | 1, digitalRead(pin))                                            // Buttons are plain GPIO on the reference hardware
 #define VOL_MIN                     -10
 #define VOL_MAX                     10
 #endif
 
-#define VERSION "v3.0.0"
+#define VERSION "v3.0.0"                                                                        // Of PE5PVB, where this one starts from
+#define MOD_VERSION "SuperOmega v1.0"                                                           // Of the changes in this fork: goes up on its own, also when VERSION does
+#define MOD_AUTHOR "superbar13"
 
 #define OFF                         0
 #define REVERSE                     false
@@ -459,7 +462,7 @@ enum RADIO_MEM_POS_STATUS {
 #include "icons.h"                                                                            // Anti-aliased pictograms
 
 // FMDX logo PNG
-const unsigned char PROGMEM logo_png[] = {
+inline const unsigned char logo_png[] = {
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
   0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0xa3, 0x00, 0x00, 0x00, 0x54,
   0x08, 0x06, 0x00, 0x00, 0x00, 0xee, 0xfb, 0x87, 0x21, 0x00, 0x00, 0x00,

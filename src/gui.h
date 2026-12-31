@@ -280,6 +280,7 @@ byte SelectorMode(byte index);
 byte BWOption(byte sel);
 void drawBWButton(byte sel, bool selected);
 byte &Demod();
+extern const PackedPicture popupbackground, popupbackground_wo;                                  // menugraphics.h, only once in the flash
 void BuildFreqKeypad();
 String AirFrequencyText(unsigned int freq);
 bool AMBandEnabled(byte b);
@@ -318,7 +319,6 @@ extern uint8_t doAutoMemory(uint16_t startfreq, uint16_t stopfreq, uint8_t start
 extern bool ClearMemoryRange(uint8_t start, uint8_t stop);
 extern bool StoreMemoryPos(uint8_t slot);
 extern bool handleCreateNewLogbook();
-#include "MenuImage.h"
 
 extern const char* textUI(uint16_t number);
 // Device settings page: the startup functions, reachable from the menu

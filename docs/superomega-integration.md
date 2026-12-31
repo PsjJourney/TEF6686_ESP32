@@ -1,0 +1,65 @@
+# SuperOmega 集成
+
+本分支从本地 `8fe1e37` 合并上游 `superbar13/TEF6686_ESP32_SuperOmega`
+的 `2e84484e9ecd119bbfe8d3898598170866ed7be3`（SuperOmega v1.0）。
+原始工作目录中的未提交修改不包含在此次合并中。
+
+## 功能边界
+
+- 保留 99 个台位、中文自定义名、Web 单条/批量存台和删除、江浙沪目录、可靠保存及 RDS 诊断。
+- 保留 28 KB NVS、应用和 SPIFFS 的原分区位置。普通更新不覆盖用户台表和 Wi-Fi 设置。
+- 引入独立音频任务、Wi-Fi/USB/蓝牙输出、压缩字体和图片、慢客户端处理及上游串口工具。
+- 音频源是 TEF6686 接收机；通过 DSP 补丁和 I²C 获取采样。此功能不包含网络电台解码或 I2S 播放到机内扬声器。
+- 音频路径限经典 ESP32 和 V102 调谐器。ESP32-S3/Attaky 和 V205 不启用该路径。
+- Wi-Fi、USB、蓝牙音频只能选择一种。进入或退出蓝牙模式需要重启；蓝牙暂时关闭 Wi-Fi，但保留重启前保存的 Wi-Fi 开关。
+- AM 音频与 LiveRF 实时频谱占用相同 DSP 空间，本分支禁止同时使用；关闭音频输出后可恢复 LiveRF。
+- SCA、LiveRF 与上游音频补丁使用不同标志值，避免原标志值相撞。SCA 仍沿用自身的模式限制。
+
+## 编译与更新
+
+使用 `platformio.ini` 固定的 pioarduino 55.03.38（Arduino ESP32 3.3.8 / IDF 5.5.4）。
+不要使用旧分支的 Arduino 2.x 工具链编译音频的寄存器及链接脚本代码。
+该工具链要求 Python 3.10–3.14。脚本优先使用 `~/.platformio/penv-superomega`：
+
+```sh
+python3.14 -m venv ~/.platformio/penv-superomega
+~/.platformio/penv-superomega/bin/python -m pip install https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+python3 tools/build.py dp666
+bash build_flash.sh dp666 /dev/cu.usbserial-1420 --monitor
+```
+
+串口名是本次连接的示例，使用前确认是目标 DP666。首次切换工具链需要下载框架和工具。
+`build_flash.sh` 默认先编译；只有明确传入 `--skip-build` 才复用现有固件。
+启动日志包含 `[build] SuperOmega integration upstream=2e84484 built=...`，用于核对实际运行的固件。
+首次安装前应保留设备完整 Flash 备份；`.flash-backups/` 不入 Git，备份含 Wi-Fi 等私人设置。
+
+## 使用与验证
+
+菜单的 Audio 项选择 Wi-Fi 后，连接到同一局域网，播放器可打开
+`http://设备IP:8000/`（WAV）或 `rtsp://设备IP:8000/`。
+原有网页控制和台表管理仍位于端口 80。USB 工具见 `tools/dp666_usb.py`；
+蓝牙设备选择见 Audio 下的蓝牙菜单。
+
+主机检查：
+
+```sh
+python3 -m unittest discover -s tools/tests -v
+python3 tools/update_chs_fonts.py
+node tools/tests/test_web_presets.cjs
+```
+
+浏览器测试需安装其测试文件所列的 Node 依赖及 Chrome。
+字体测试以合并前原始字库为基准，检查全部十种字体的指标与像素。
+合并回归测试检查 48 字节命令缓冲区、分包隔离、超长行丢弃、Web 命令优先级以及 DSP 补丁选择和表容量。
+这些主机检查不能代替实机启动、屏幕显示、网络串流与蓝牙兼容性验证。
+
+## 本次验证记录（2026-12-31）
+
+- `python3 tools/build.py dp666` 成功，固件文件 2,953,168 字节，静态 RAM 103,132 字节（31.5%）。
+- 20 项主机回归测试通过，包含中文台名最终刷新到屏幕的合并回归。
+- Playwright/Chrome 网页测试通过，覆盖单条编辑、目录、批量存台/删除、版本冲突、失败恢复、99 槽位及移动布局。
+- 烧录脚本 dry-run 通过，识别新 esptool 的 Python 环境，并计划在 `0x10000` 更新应用。
+- 固件启动标识：`[build] SuperOmega integration upstream=2e84484 built=Dec 31 2026 23:17:36`。
+- 固件 SHA-256：`1cb8f449de3898453ce89dd9bb21541dac5e39825d6e3c0cd11a90ba9a7b536f`。
+- 实机未完成：`/dev/cu.usbserial-1420` 的自动下载握手返回 `No serial data received`，
+  等待手动 BOOT/RST 仍未连接。完整 Flash 备份尚未读取，未写入固件，尚无开机或音频实测结果。

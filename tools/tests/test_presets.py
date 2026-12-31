@@ -18,7 +18,7 @@ class PresetTest(unittest.TestCase):
             (work / 'web_presets.cpp').write_text(source)
             executable = work / 'presets'
             subprocess.run([
-                'c++', '-std=c++11', '-Wall', '-Wextra', '-Werror',
+                'c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
                 '-I', str(ROOT / 'tools/tests/preset_mocks'), '-I', str(ROOT / 'src'),
                 str(ROOT / 'src/preset_storage.cpp'), str(work / 'web_presets.cpp'),
                 str(ROOT / 'tools/tests/test_presets.cpp'), '-o', str(executable),

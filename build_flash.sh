@@ -26,6 +26,9 @@ done
 
 # 1) 定位 PlatformIO 及其自带 Python（含 pyserial）
 PIO_BIN="$(command -v pio || command -v platformio || true)"
+if [ -x "$HOME/.platformio/penv-superomega/bin/pio" ]; then
+  PIO_BIN="$HOME/.platformio/penv-superomega/bin/pio"
+fi
 if [ -z "$PIO_BIN" ]; then
   echo "ERROR: 未找到 PlatformIO，请先执行: brew install platformio" >&2
   exit 1

@@ -33,6 +33,12 @@ INI = ROOT / "platformio.ini"
 
 def find_pio():
     """Locate the PlatformIO CLI, including its bundled penv on Windows."""
+    # This pinned SuperOmega toolchain supports Python 3.10 through 3.14.
+    # Prefer the dedicated environment over a newer system/Homebrew Python.
+    dedicated = Path.home() / ".platformio" / "penv-superomega"
+    preferred = dedicated / ("Scripts/pio.exe" if os.name == "nt" else "bin/pio")
+    if preferred.is_file():
+        return str(preferred)
     for name in ("pio", "platformio"):
         found = shutil.which(name)
         if found:
@@ -48,19 +54,39 @@ def find_pio():
     return None
 
 
-def find_pio_python(pio):
-    """Python interpreter from the PlatformIO penv (has pyserial for esptool)."""
+def find_pio_python(pio, esptool):
+    """Find an interpreter with all dependencies of the installed esptool.
+
+    pioarduino installs uploader dependencies in its shared penv, even when
+    PlatformIO itself is launched from a separate Python environment.
+    """
+    candidates = []
     if pio:
         sibling = Path(pio).resolve().parent / ("python.exe" if os.name == "nt" else "python")
-        if sibling.is_file():
-            return str(sibling)
-    return sys.executable
+        candidates.append(sibling)
+    candidates.append(Path.home() / ".platformio" / "penv" /
+                      ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
+    candidates.append(Path(sys.executable))
+    for candidate in dict.fromkeys(candidates):
+        if not candidate.is_file():
+            continue
+        try:
+            result = subprocess.run([str(candidate), esptool, "version"],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    timeout=10)
+            if result.returncode == 0:
+                return str(candidate)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return None
 
 
 def find_esptool():
     """Locate PlatformIO's bundled esptool.py."""
     packages = Path.home() / ".platformio" / "packages"
-    for candidate in sorted(packages.glob("tool-esptoolpy*/esptool.py"), reverse=True):
+    candidates = [packages / "tool-esptoolpy" / "esptool.py"]
+    candidates.extend(sorted(packages.glob("tool-esptoolpy*/esptool.py"), reverse=True))
+    for candidate in candidates:
         if candidate.is_file():
             return str(candidate)
     return None
@@ -269,11 +295,16 @@ def main():
                 return 2
             board = cfg.get("env:" + env, "board", fallback="")
             chip = "esp32s3" if "s3" in board else "esp32"
-            cmd = [find_pio_python(pio), esp, "--chip", chip]
+            python = find_pio_python(pio, esp)
+            if not python:
+                print("ERROR: no Python environment can run the installed esptool; rebuild to install its dependencies",
+                      file=sys.stderr)
+                return 2
+            cmd = [python, esp, "--chip", chip]
             if args.port:
                 cmd += ["--port", args.port]
             if args.wait > 0 and not args.dry_run:
-                probe = cmd + ["chip_id"]
+                probe = cmd + ["--after", "no_reset", "chip_id"]
                 deadline = time.monotonic() + args.wait
                 print("Waiting up to %d s for ESP32 bootloader on %s ..."
                       % (args.wait, args.port or "auto"), flush=True)

@@ -163,8 +163,10 @@ void devTEF_Audio_Set_Volume(int16_t volume) {
   devTEF_Set_Cmd(TEF_AUDIO, Cmd_Set_Volume, 5, volume * 10);
 }
 
+bool speakerOff = false;                                                                          // The sound goes to Bluetooth: not here as well, whoever unmutes
+
 void devTEF_Audio_Set_Mute(uint8_t mode) {
-  devTEF_Set_Cmd(TEF_AUDIO, Cmd_Set_Mute, 5, mode);
+  devTEF_Set_Cmd(TEF_AUDIO, Cmd_Set_Mute, 5, mode || speakerOff);
 }
 
 void devTEF_APPL_Set_OperationMode(bool mode) {
@@ -210,6 +212,8 @@ static bool devTEF_Radio_Get_Quality_FM (uint8_t cmd, uint16_t *status, int16_t 
   uint8_t buf[14] = {0};
   bool r = devTEF_Get_Cmd(TEF_FM, cmd, buf, sizeof(buf));
   *status = Convert8bto16b(buf);
+  if (!*status) r = false;                                                              // Nothing measured yet, and what follows is something old
+  if (!r) return false;                                                                             // Keep the last values
   *level = Convert8bto16b(buf + 2);
   *usn = Convert8bto16b(buf + 4);
   *wam = Convert8bto16b(buf + 6);

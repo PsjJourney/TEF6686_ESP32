@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import re
 import struct
+from pack_fonts import unpack_vlw, pack, header
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -35,6 +36,11 @@ def read_font(path):
     text = path.read_text()
     tokens = list(re.finditer(r"0x[0-9A-Fa-f]{2}\b", text))
     data = bytes(int(t.group(), 16) for t in tokens)
+    if data[4:8] != b'\0\0\0\x0b':
+        size = int(re.search(r'FONT(\d+)', path.name).group(1))
+        data = unpack_vlw(data, size)
+        text = header(path.stem, data)
+        tokens = list(re.finditer(r"0x[0-9A-Fa-f]{2}\b", text))
     count, version, size, _, _, _ = struct.unpack_from(">6I", data)
     if version != 11 or not count:
         raise ValueError(f"Unsupported font header: {path}")
@@ -60,6 +66,7 @@ def append_missing(path, font_path, missing):
     from PIL import ImageFont
     from fontTools.ttLib import TTFont
 
+    packed = 'alignas(4)' in path.read_text()
     text, tokens, data, size, original, bitmap_end = read_font(path)
     with TTFont(font_path) as source:
         unsupported = missing - source.getBestCmap().keys()
@@ -93,6 +100,10 @@ def append_missing(path, font_path, missing):
               for i, value in enumerate(count)]
     for start, end, replacement in sorted(edits, reverse=True):
         text = text[:start] + replacement + text[end:]
+    if packed:
+        raw = bytes(int(x, 16) for x in re.findall(r'0x([0-9A-Fa-f]{2})\b', text))
+        encoded, crc, largest = pack(raw)
+        text = header(path.stem, encoded, f'// Packed pixels crc32 {crc:08X}, largest {largest}')
     path.write_text(text)
     _, _, updated_data, _, updated, updated_end = read_font(path)
     if (any(updated[code] != glyph for code, glyph in original.items())

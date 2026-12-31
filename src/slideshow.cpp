@@ -1,4 +1,5 @@
 #include "slideshow.h"
+#include "room.h"
 #include "spectrum.h"
 #include "gui.h"
 #include "constants.h"
@@ -222,6 +223,7 @@ bool LogoShow() {
   // without memory). The sprites of the main screen sit in one block of 56 kB, so while the picture is drawn they are given
   // back and the decoder uses that block; they come back in LogoClose(). A baseline JPEG needs 2 kB; a progressive one checks for itself
   const bool isPng = strstr(path, ".png");
+  MakeRoom(isPng ? 20000 : 12000);                                                              // The sound over Wi-Fi holds back
   if (isPng && heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 48000U) {
     ReleaseMainSprites();
     spritesReleased = true;

@@ -18,13 +18,77 @@ bool psCharErrorOld[8];
 bool pisquelchblockold;
 bool eontaactiveold;
 
-void ShowAdvancedRDS() {
-  if (!dropout) {
-    if (radio.rds.rdsAerror) tft.fillCircle(86, 41, 5, SignificantColor); else tft.fillCircle(86, 41, 5, InsignificantColor);
-    if (radio.rds.rdsBerror) tft.fillCircle(124, 41, 5, SignificantColor); else tft.fillCircle(124, 41, 5, InsignificantColor);
-    if (radio.rds.rdsCerror) tft.fillCircle(162, 41, 5, SignificantColor); else tft.fillCircle(162, 41, 5, InsignificantColor);
-    if (radio.rds.rdsDerror) tft.fillCircle(200, 41, 5, SignificantColor); else tft.fillCircle(200, 41, 5, InsignificantColor);
+// A text that runs through. Most of it is the same picture as before, a little to the left: that is moved, only the new end is drawn, and
+// only the pixels that change go to the display
+struct Runner {
+  uint32_t key, sum;                                                                            // What else it depends on, and the picture that should still be there
+  int x, n;
+};
+
+static uint32_t TextKey(const String &text, uint32_t more) {
+  uint32_t key = more ^ (tft.pages << 8);
+  for (const char *p = text.c_str(); *p; p++) key = key * 31 + *p;
+  for (uint32_t c : {RDSColor, RDSColorSmooth, RDSDropoutColor, RDSDropoutColorSmooth, BackgroundColor, FrameColor, GreyoutColor, InsignificantColor, ActiveColor}) key = key * 31 + c;
+  return key * 31 + RDSstatus;
+}
+
+// The running texts go one pixel at a time, as fast as they went when every pass of the loop drew the whole screen and took this long (measured
+// on a DP-666). The time that a pass comes too late is taken off the next step, so the speed does not depend on the loop
+static const byte STEP_MAIN = 33, STEP_ADVANCED = 55, STEP_AF = 33;
+static bool StepDue(unsigned long &timer, unsigned long step) {
+  const unsigned long now = millis(), waited = now - timer;
+  if (waited < step) return false;
+  timer = waited < 2 * step ? timer + step : now;
+  return true;
+}
+
+static bool RunOn(Runner &r, FontSprite &sprite, uint32_t key, int x, int visible) {
+  const int n = r.x - x;
+  r.n = key == r.key && n > 0 && n <= 10 ? n : 0;
+  r.key = key;
+  r.x = x;
+  if (sprite.nudged) r.n = 0;
+  sprite.nudged = false;
+  const bool rolled = r.n && r.sum == sprite.sum();                                             // Else something else used the sprite: all of the text again
+  if (rolled) sprite.roll(n, visible);
+  sprite.fillRect(0, 0, sprite.width(), sprite.height(), BackgroundColor);                      // Only the new part after roll(): fillSprite() clears all of it when the colour is black
+  return rolled;
+}
+
+static void RunPush(Runner &r, FontSprite &sprite, int x, int y, int visible) {
+  sprite.resetViewport();
+  r.sum = sprite.sum();
+  if (screenmute) r.key = 0;
+  else if (r.n) sprite.pushRolled(tft, x, y, r.n, visible);
+  else sprite.pushSprite(x, y, 0, 0, visible > 165 ? sprite.width() : visible, sprite.height());   // With what stands at the end of the line
+}
+
+// A text that stands still is drawn when something about it changes, and every second in case something else was drawn over it
+static bool StandsAlready(uint32_t key, uint32_t &shown, unsigned long &since) {
+  if (key == shown && millis() - since < 1000) return true;
+  shown = key;
+  since = millis();
+  return false;
+}
+
+static uint32_t dotsLost = 0;                                                                   // Counts how often something else was drawn over the dots
+static uint32_t DotKey(int color) {
+  return ((tft.pages + dotsLost) << 16) ^ (uint32_t)color ^ 1UL << 31;
+}
+
+// Of the four blocks: red with errors
+static void ErrorDots() {
+  const bool errors[] = {radio.rds.rdsAerror, radio.rds.rdsBerror, radio.rds.rdsCerror, radio.rds.rdsDerror};
+  static uint32_t shown[4];
+  static unsigned long since[4];
+  for (byte i = 0; i < 4; i++) {
+    const int color = errors[i] ? SignificantColor : InsignificantColor;
+    if (!StandsAlready(DotKey(color), shown[i], since[i])) tft.fillCircle(86 + 38 * i, 41, 5, color);
   }
+}
+
+void ShowAdvancedRDS() {
+  if (!dropout) ErrorDots();
 
   if (radio.rds.hasDynamicPTY != dynamicPTYold) {
     if (radio.rds.hasDynamicPTY) tft.fillCircle(310, 137, 5, InsignificantColor); else tft.fillCircle(310, 137, 5, SignificantColor);
@@ -82,6 +146,9 @@ void ShowAdvancedRDS() {
     }
   }
 
+  static Runner afstringRun;
+  static uint32_t afstringShown = 0;
+  static unsigned long afstringSince = 0;
   String afstring;
   if (radio.rds.hasAF && radio.af_counter > 0) for (byte i = 0; i < radio.af_counter; i++) afstring += String(radio.af[i].frequency / 100) + "." + String((radio.af[i].frequency % 100) / 10) + (i == radio.af_counter - 1 ? "        " : " | "); else afstring = textUI(87);
   if (hasafold != radio.rds.hasAF) {
@@ -98,12 +165,15 @@ void ShowAdvancedRDS() {
 
   if (RDSSprite.textWidth(radio.trimTrailingSpaces(afstring)) < 165) {
     xPos2 = 0;
-    RDSSprite.fillSprite(BackgroundColor);
-    if (RDSstatus) RDSSprite.setTextColor(RDSColor, RDSColorSmooth, false); else RDSSprite.setTextColor(RDSDropoutColor, RDSDropoutColorSmooth, false);
-    RDSSprite.drawString(afstring, xPos2, 2);
-    RDSSprite.pushSprite(35, 197);
+    afstringRun.key = 0;
+    if (!StandsAlready(TextKey(afstring, 0), afstringShown, afstringSince)) {
+      RDSSprite.fillSprite(BackgroundColor);
+      if (RDSstatus) RDSSprite.setTextColor(RDSColor, RDSColorSmooth, false); else RDSSprite.setTextColor(RDSDropoutColor, RDSDropoutColorSmooth, false);
+      RDSSprite.drawString(afstring, xPos2, 2);
+      RDSSprite.pushSprite(35, 197);
+    }
   } else {
-    if (millis() - afticker >= 5) {
+    if (StepDue(afticker, STEP_ADVANCED)) {
       if (xPos2 < -afstringWidth) xPos2 = 0;
       if (xPos2 == 0) {
         if (millis() - aftickerhold >= 2000) {
@@ -114,15 +184,20 @@ void ShowAdvancedRDS() {
         xPos2 --;
         aftickerhold = millis();
       }
-      RDSSprite.fillSprite(BackgroundColor);
-      if (RDSstatus) RDSSprite.setTextColor(RDSColor, RDSColorSmooth, false); else RDSSprite.setTextColor(RDSDropoutColor, RDSDropoutColorSmooth, false);
-      RDSSprite.drawString(afstring, xPos2, 2);
-      RDSSprite.drawString(afstring, xPos2 + afstringWidth, 2);
-      RDSSprite.pushSprite(35, 197);
-      afticker = millis();
+      if (xPos2 != 0 || !StandsAlready(TextKey(afstring, 0), afstringShown, afstringSince)) {
+        RunOn(afstringRun, RDSSprite, TextKey(afstring, 0), xPos2, 165);
+        if (RDSstatus) RDSSprite.setTextColor(RDSColor, RDSColorSmooth, false); else RDSSprite.setTextColor(RDSDropoutColor, RDSDropoutColorSmooth, false);
+        RDSSprite.drawString(afstring, xPos2, 2);
+        RDSSprite.drawString(afstring, xPos2 + afstringWidth, 2);
+        RunPush(afstringRun, RDSSprite, 35, 197, 165);
+      }
+      if (xPos2 != 0) afstringShown = 0;
     }
   }
 
+  static Runner eonstringRun;
+  static uint32_t eonstringShown = 0;
+  static unsigned long eonstringSince = 0;
   String eonstring;
   if (radio.eon_counter > 0) for (byte i = 0; i < radio.eon_counter; i++) eonstring += String(radio.eon[i].picode) + (radio.eon[i].ps.length() > 0 ? String(": " + String(radio.eon[i].ps)) : "") + (radio.eon[i].mappedfreq > 0 ? String(" " + String(radio.eon[i].mappedfreq / 100) + "." + String((radio.eon[i].mappedfreq % 100) / 10))  : "") + (radio.eon[i].mappedfreq2 > 0 ? String(" / " + String(radio.eon[i].mappedfreq2 / 100) + "." + String((radio.eon[i].mappedfreq2 % 100) / 10))  : "") + (radio.eon[i].mappedfreq3 > 0 ? String(" /  " + String(radio.eon[i].mappedfreq3 / 100) + "." + String((radio.eon[i].mappedfreq3 % 100) / 10))  : "") + (i == radio.eon_counter - 1 ? "        " : " | "); else eonstring = textUI(88);
   if (haseonold != radio.rds.hasEON || eontaactiveold != eontaactive) {
@@ -141,12 +216,15 @@ void ShowAdvancedRDS() {
 
   if (eonstringWidth < 165) {
     xPos3 = 0;
-    RDSSprite.fillSprite(BackgroundColor);
-    if (RDSstatus) RDSSprite.setTextColor(RDSColor, RDSColorSmooth, false); else RDSSprite.setTextColor(RDSDropoutColor, RDSDropoutColorSmooth, false);
-    RDSSprite.drawString(eonstring, xPos3, 2);
-    RDSSprite.pushSprite(35, 172);
+    eonstringRun.key = 0;
+    if (!StandsAlready(TextKey(eonstring, 0), eonstringShown, eonstringSince)) {
+      RDSSprite.fillSprite(BackgroundColor);
+      if (RDSstatus) RDSSprite.setTextColor(RDSColor, RDSColorSmooth, false); else RDSSprite.setTextColor(RDSDropoutColor, RDSDropoutColorSmooth, false);
+      RDSSprite.drawString(eonstring, xPos3, 2);
+      RDSSprite.pushSprite(35, 172);
+    }
   } else {
-    if (millis() - eonticker >= 5) {
+    if (StepDue(eonticker, STEP_ADVANCED)) {
       if (xPos3 < -eonstringWidth) xPos3 = 0;
       if (xPos3 == 0) {
         if (millis() - eontickerhold >= 2000) {
@@ -157,15 +235,20 @@ void ShowAdvancedRDS() {
         xPos3 --;
         eontickerhold = millis();
       }
-      RDSSprite.fillSprite(BackgroundColor);
-      if (RDSstatus) RDSSprite.setTextColor(RDSColor, RDSColorSmooth, false); else RDSSprite.setTextColor(RDSDropoutColor, RDSDropoutColorSmooth, false);
-      RDSSprite.drawString(eonstring, xPos3, 2);
-      RDSSprite.drawString(eonstring, xPos3 + eonstringWidth, 2);
-      RDSSprite.pushSprite(35, 172);
-      eonticker = millis();
+      if (xPos3 != 0 || !StandsAlready(TextKey(eonstring, 0), eonstringShown, eonstringSince)) {
+        RunOn(eonstringRun, RDSSprite, TextKey(eonstring, 0), xPos3, 165);
+        if (RDSstatus) RDSSprite.setTextColor(RDSColor, RDSColorSmooth, false); else RDSSprite.setTextColor(RDSDropoutColor, RDSDropoutColorSmooth, false);
+        RDSSprite.drawString(eonstring, xPos3, 2);
+        RDSSprite.drawString(eonstring, xPos3 + eonstringWidth, 2);
+        RunPush(eonstringRun, RDSSprite, 35, 172, 165);
+      }
+      if (xPos3 != 0) eonstringShown = 0;
     }
   }
 
+  static Runner rtplusstringRun;
+  static uint32_t rtplusstringShown = 0;
+  static unsigned long rtplusstringSince = 0;
   String rtplusstring;
   if (radio.rds.hasRDSplus) rtplusstring = (radio.rds.rdsplusTag1 != 169 ? String(textUI(radio.rds.rdsplusTag1)) + ": " + String(radio.rds.RTContent1) : "") + (radio.rds.rdsplusTag2 != 169 ? " - " + String(textUI(radio.rds.rdsplusTag2)) + ": " + String(radio.rds.RTContent2) : "") + "        "; else rtplusstring = textUI(89);
   if (hasrtplusold != radio.rds.hasRDSplus) {
@@ -182,12 +265,15 @@ void ShowAdvancedRDS() {
 
   if (rtplusstringWidth < 165) {
     xPos4 = 0;
-    RDSSprite.fillSprite(BackgroundColor);
-    if (RDSstatus) RDSSprite.setTextColor(RDSColor, RDSColorSmooth, false); else RDSSprite.setTextColor(RDSDropoutColor, RDSDropoutColorSmooth, false);
-    RDSSprite.drawString(rtplusstring, xPos4, 2);
-    RDSSprite.pushSprite(35, 146);
+    rtplusstringRun.key = 0;
+    if (!StandsAlready(TextKey(rtplusstring, 0), rtplusstringShown, rtplusstringSince)) {
+      RDSSprite.fillSprite(BackgroundColor);
+      if (RDSstatus) RDSSprite.setTextColor(RDSColor, RDSColorSmooth, false); else RDSSprite.setTextColor(RDSDropoutColor, RDSDropoutColorSmooth, false);
+      RDSSprite.drawString(rtplusstring, xPos4, 2);
+      RDSSprite.pushSprite(35, 146);
+    }
   } else {
-    if (millis() - rtplusticker >= 5) {
+    if (StepDue(rtplusticker, STEP_ADVANCED)) {
       if (xPos4 < -rtplusstringWidth) xPos4 = 0;
       if (xPos4 == 0) {
         if (millis() - rtplustickerhold >= 2000) {
@@ -198,12 +284,14 @@ void ShowAdvancedRDS() {
         xPos4 --;
         rtplustickerhold = millis();
       }
-      RDSSprite.fillSprite(BackgroundColor);
-      if (RDSstatus) RDSSprite.setTextColor(RDSColor, RDSColorSmooth, false); else RDSSprite.setTextColor(RDSDropoutColor, RDSDropoutColorSmooth, false);
-      RDSSprite.drawString(rtplusstring, xPos4, 2);
-      RDSSprite.drawString(rtplusstring, xPos4 + rtplusstringWidth, 2);
-      RDSSprite.pushSprite(35, 146);
-      rtplusticker = millis();
+      if (xPos4 != 0 || !StandsAlready(TextKey(rtplusstring, 0), rtplusstringShown, rtplusstringSince)) {
+        RunOn(rtplusstringRun, RDSSprite, TextKey(rtplusstring, 0), xPos4, 165);
+        if (RDSstatus) RDSSprite.setTextColor(RDSColor, RDSColorSmooth, false); else RDSSprite.setTextColor(RDSDropoutColor, RDSDropoutColorSmooth, false);
+        RDSSprite.drawString(rtplusstring, xPos4, 2);
+        RDSSprite.drawString(rtplusstring, xPos4 + rtplusstringWidth, 2);
+        RunPush(rtplusstringRun, RDSSprite, 35, 146, 165);
+      }
+      if (xPos4 != 0) rtplusstringShown = 0;
     }
   }
 
@@ -359,6 +447,7 @@ void readRds() {
         }
 
         if (advancedRDS || rdsstatscreen) {
+          dotsLost++;
           tft.fillCircle( 86, 41, 5, SignificantColor);
           tft.fillCircle(124, 41, 5, SignificantColor);
           tft.fillCircle(162, 41, 5, SignificantColor);
@@ -407,6 +496,7 @@ void readRds() {
             tft.fillCircle(314, 223, 2, GreyoutColor);
             tft.fillCircle(314, 234, 2, GreyoutColor);
           } else {
+            dotsLost++;
             tft.fillCircle(203, 223, 2, GreyoutColor);
             tft.fillCircle(203, 234, 2, GreyoutColor);
           }
@@ -688,6 +778,7 @@ void showPS() {
         for (uint8_t i = 0; i < 8; i++) psCharErrorOld[i] = true;
       }
     } else if (!rdsstatscreen) {
+      bool push = !screenmute;
       if (*localName) {
         DrawLocalPresetName(localName, millis() - localStarted);
         localFrame = millis();
@@ -701,12 +792,20 @@ void showPS() {
           stationNameLongOld = stationNameLongString;
         }
 
+        static Runner runner;
+        const uint32_t key = TextKey(stationNameLongString, advancedRDS);
         if (PSSprite.textWidth(radio.trimTrailingSpaces(longPS)) < 150) {
+          static uint32_t shown = 0;
+          static unsigned long since = 0;
           xPos5 = 0;
-          PSSprite.fillSprite(BackgroundColor);
-          drawRTString(PSSprite, stationNameLongString, xPos5, 4, RDSstatus ? RDSColor : RDSDropoutColor, RDSstatus ? RDSColorSmooth : RDSDropoutColorSmooth);
+          runner.key = 0;
+          push = !StandsAlready(key, shown, since) && !screenmute;
+          if (push) {
+            PSSprite.fillSprite(BackgroundColor);
+            drawRTString(PSSprite, stationNameLongString, xPos5, 4, RDSstatus ? RDSColor : RDSDropoutColor, RDSstatus ? RDSColorSmooth : RDSDropoutColorSmooth);
+          }
         } else {
-          if (millis() - pslongticker >= 5) {
+          if (StepDue(pslongticker, advancedRDS ? STEP_ADVANCED : STEP_MAIN)) {
             if (xPos5 < -PSLongWidth) xPos5 = 0;
             if (xPos5 == 0) {
               if (millis() - pslongtickerhold >= 2000) {
@@ -717,12 +816,13 @@ void showPS() {
               xPos5--;
               pslongtickerhold = millis();
             }
-            pslongticker = millis();
 
-            PSSprite.fillSprite(BackgroundColor);
+            RunOn(runner, PSSprite, key, xPos5, 150);
             drawRTString(PSSprite, stationNameLongString, xPos5, 4, RDSstatus ? RDSColor : RDSDropoutColor, RDSstatus ? RDSColorSmooth : RDSDropoutColorSmooth);
             drawRTString(PSSprite, stationNameLongString, xPos5 + PSLongWidth, 4, RDSstatus ? RDSColor : RDSDropoutColor, RDSstatus ? RDSColorSmooth : RDSDropoutColorSmooth);
+            RunPush(runner, PSSprite, 36, advancedRDS ? 72 : 185, 150);
           }
+          push = false;
         }
       } else {
         xPos5 = 0;
@@ -760,7 +860,7 @@ void showPS() {
         }
       }
 
-      if (!screenmute) {
+      if (push) {
         PSSprite.pushSprite(36, advancedRDS ? 72 : 185);
       }
 
@@ -946,60 +1046,57 @@ void showRadioText() {
   if (!screenmute) {
     if (radio.rds.hasRT && (rt64.length() > 0 || rt32.length() > 0)) {
 
-      if (advancedRDS && RDSSprite.textWidth(radio.trimTrailingSpaces(RTString)) < 165) {
-        xPos = 0;
-        RDSSprite.fillSprite(BackgroundColor);
-        drawRTString(RDSSprite, RTString, xPos, 2, RDSstatus ? RDSColor : RDSDropoutColor, RDSstatus ? RDSColorSmooth : RDSDropoutColorSmooth);
-        RDSSprite.pushSprite(36, 220);
-      } else if (!advancedRDS && RDSSprite.textWidth(radio.trimTrailingSpaces(RTString)) < 270) {
-        xPos = 0;
-        FullLineSprite.fillSprite(BackgroundColor);
-        drawRTString(FullLineSprite, RTString, xPos, 2, RDSstatus ? RDSColor : RDSDropoutColor, RDSstatus ? RDSColorSmooth : RDSDropoutColorSmooth);
+      FontSprite &sprite = FullLineSprite;                                                      // Nothing else uses it on these two screens
+      const int visible = advancedRDS ? 165 : 275;
+      static Runner runner;
+      static uint32_t shown = 0;
+      static unsigned long since = 0;
+      const uint32_t key = TextKey(RTString, advancedRDS | radio.rds.rtAB << 1);
+      const int color = RDSstatus ? RDSColor : RDSDropoutColor, smooth = RDSstatus ? RDSColorSmooth : RDSDropoutColorSmooth;
+      auto marks = [&]() {                                                                      // At the end of the line of the main screen: which of the two texts it is
+        if (advancedRDS) return;
         FullLineSprite.fillRect(275, 0, 8, 19, BackgroundColor);
         FullLineSprite.drawLine(283, 0, 283, 19, FrameColor);
+        FullLineSprite.fillCircle(278, 3, 2, radio.rds.rtAB ? GreyoutColor : InsignificantColor);
+        FullLineSprite.fillCircle(278, 14, 2, radio.rds.rtAB ? InsignificantColor : GreyoutColor);
+      };
 
-        if (radio.rds.hasRT) {
-          FullLineSprite.fillCircle(278, 3, 2, radio.rds.rtAB ? GreyoutColor : InsignificantColor);
-          FullLineSprite.fillCircle(278, 14, 2, radio.rds.rtAB ? InsignificantColor : GreyoutColor);
+      if (sprite.textWidth(radio.trimTrailingSpaces(RTString)) < (advancedRDS ? 165 : 270)) {
+        xPos = 0;
+        runner.key = 0;
+        if (!StandsAlready(key, shown, since)) {
+          sprite.fillSprite(BackgroundColor);
+          drawRTString(sprite, RTString, xPos, 2, color, smooth);
+          marks();
+          if (advancedRDS) sprite.pushSprite(36, 220, 0, 0, 165, 19); else sprite.pushSprite(36, 220);
         }
-
-        FullLineSprite.pushSprite(36, 220);
       } else {
-        const unsigned long tick = advancedRDS ? 5 : 15;
-        if (millis() - rtticker >= tick) {
+        const bool catchUp = spectrumvisible || Tuner_Rds2_Active();          // These hold the loop up: as many pixels as the time asks for
+        const unsigned long tick = catchUp ? (advancedRDS ? 5 : 15) : advancedRDS ? STEP_ADVANCED : STEP_MAIN, waited = millis() - rtticker;
+        if (catchUp ? waited >= tick : StepDue(rtticker, tick)) {
           if (xPos != 0 || millis() - rttickerhold >= 1000) {                 // The text waits a second at its start
-            // As many pixels as the time asks for, so a slow loop (the MPX view) does not slow the text down
-            xPos -= spectrumvisible || Tuner_Rds2_Active() ? constrain((millis() - rtticker) / tick, 1UL, 10UL) : 1UL;   // Catch up only when the spectrum or RDS2 holds the loop up
+            xPos -= catchUp ? constrain(waited / tick, 1UL, 10UL) : 1UL;
             rttickerhold = millis();
           }
 
           if (xPos < -RadiotextWidth) xPos = 0;
 
-          if (advancedRDS) {
-            RDSSprite.fillSprite(BackgroundColor);
-            drawRTString(RDSSprite, RTString, xPos, 2, RDSstatus ? RDSColor : RDSDropoutColor, RDSstatus ? RDSColorSmooth : RDSDropoutColorSmooth);
-            drawRTString(RDSSprite, RTString, xPos + RadiotextWidth, 2, RDSstatus ? RDSColor : RDSDropoutColor, RDSstatus ? RDSColorSmooth : RDSDropoutColorSmooth);
-            RDSSprite.pushSprite(36, 220);
-          } else {
-            FullLineSprite.fillSprite(BackgroundColor);
-            drawRTString(FullLineSprite, RTString, xPos, 2, RDSstatus ? RDSColor : RDSDropoutColor, RDSstatus ? RDSColorSmooth : RDSDropoutColorSmooth);
-            drawRTString(FullLineSprite, RTString, xPos + RadiotextWidth, 2, RDSstatus ? RDSColor : RDSDropoutColor, RDSstatus ? RDSColorSmooth : RDSDropoutColorSmooth);
-            FullLineSprite.fillRect(275, 0, 8, 19, BackgroundColor);
-            FullLineSprite.drawLine(283, 0, 283, 19, FrameColor);
-
-            if (radio.rds.hasRT) {
-              FullLineSprite.fillCircle(278, 3, 2, radio.rds.rtAB ? GreyoutColor : InsignificantColor);
-              FullLineSprite.fillCircle(278, 14, 2, radio.rds.rtAB ? InsignificantColor : GreyoutColor);
-            }
-
-            FullLineSprite.pushSprite(36, 220);
+          if (xPos != 0 || !StandsAlready(key, shown, since)) {
+            const bool rolled = RunOn(runner, sprite, key, xPos, visible);
+            drawRTString(sprite, RTString, xPos, 2, color, smooth);
+            drawRTString(sprite, RTString, xPos + RadiotextWidth, 2, color, smooth);
+            if (!rolled) marks();
+            RunPush(runner, sprite, 36, 220, visible);
           }
-          rtticker = millis();
+          if (xPos != 0) shown = 0;
+          if (catchUp) rtticker = millis();
         }
       }
     }
 
-    if (radio.rds.hasRT && advancedRDS) {
+    static uint32_t dots = 0;
+    static unsigned long dotsSince = 0;
+    if (radio.rds.hasRT && advancedRDS && !StandsAlready(DotKey(InsignificantColor) ^ (uint32_t)radio.rds.rtAB << 30, dots, dotsSince)) {
       tft.fillCircle(203, 223, 2, radio.rds.rtAB ? GreyoutColor : InsignificantColor);
       tft.fillCircle(203, 234, 2, radio.rds.rtAB ? InsignificantColor : GreyoutColor);
     }
@@ -1500,14 +1597,20 @@ void ShowAFEON() {
       }
     }
 
+    static Runner run;
+    static uint32_t shown = 0;
+    static unsigned long since = 0;
     if (FullLineSprite.textWidth(radio.trimTrailingSpaces(AIDString)) < 270) {
       xPos = 0;
-      FullLineSprite.fillSprite(BackgroundColor);
-      FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
-      FullLineSprite.drawString(AIDString, xPos, 2);
-      FullLineSprite.pushSprite(5, 220);
+      run.key = 0;
+      if (!StandsAlready(TextKey(AIDString, 0), shown, since)) {
+        FullLineSprite.fillSprite(BackgroundColor);
+        FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
+        FullLineSprite.drawString(AIDString, xPos, 2);
+        FullLineSprite.pushSprite(5, 220);
+      }
     } else {
-      if (millis() - rtticker >= 5) {
+      if (StepDue(rtticker, STEP_AF)) {
         if (xPos < -AIDWidth) xPos = 0;
         if (xPos == 0) {
           if (millis() - rttickerhold >= 2000) {
@@ -1518,12 +1621,14 @@ void ShowAFEON() {
           xPos--;
           rttickerhold = millis();
         }
-        FullLineSprite.fillSprite(BackgroundColor);
-        FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
-        FullLineSprite.drawString(AIDString, xPos, 2);
-        FullLineSprite.drawString(AIDString, xPos + AIDWidth, 2);
-        FullLineSprite.pushSprite(5, 220);
-        rtticker = millis();
+        if (xPos != 0 || !StandsAlready(TextKey(AIDString, 0), shown, since)) {
+          RunOn(run, FullLineSprite, TextKey(AIDString, 0), xPos, 308);
+          FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
+          FullLineSprite.drawString(AIDString, xPos, 2);
+          FullLineSprite.drawString(AIDString, xPos + AIDWidth, 2);
+          RunPush(run, FullLineSprite, 5, 220, 308);
+        }
+        if (xPos != 0) shown = 0;
       }
     }
   }
@@ -1766,15 +1871,7 @@ void ShowRDSStatistics() {
   }
 
   if (radio.processed_rdsblocks > 0 && !dropout) {
-    const uint8_t xErr[4] = {86, 124, 162, 200};
-    const bool errors[4] = {radio.rds.rdsAerror, radio.rds.rdsBerror,
-                            radio.rds.rdsCerror, radio.rds.rdsDerror
-                           };
-
-    for (uint8_t i = 0; i < 4; i++) {
-      tft.fillCircle(xErr[i], 41, 5,
-                     errors[i] ? SignificantColor : InsignificantColor);
-    }
+    ErrorDots();
 
     // Error level per block: 0 = clean, 1 = small, 2 = medium, 3 = big
     int errA = (radio.rds.rdsErr >> 14) & 0x03;

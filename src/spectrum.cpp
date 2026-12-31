@@ -5,6 +5,7 @@
 #include "cw.h"
 #include "MpxMeter.h"
 #include "spectrum.h"
+#include "audio.h"
 #include <algorithm>
 #include "constants.h"
 #include "pins.h"
@@ -253,7 +254,7 @@ void PaintLive() {
 }
 
 bool Eligible() {
-  return (TEF == 102 || TEF == 205) && band > BAND_GAP && band <= BAND_AIR && !FMTuned()
+  return !AudioWanted() && (TEF == 102 || TEF == 205) && band > BAND_GAP && band <= BAND_AIR && !FMTuned()
      && !screenmute && !advancedRDS && !afscreen && !rdsstatscreen && !menu && !BWtune
      && !freqkeypadtune && !freqBandPicker && !freq_in && !scandxmode && !XDRScan
      && !memorystore && !seek && !batteryWarningActive && !setupmode;
@@ -1523,6 +1524,10 @@ bool SpectrumOpen() {
   Show();
   Begin(true);
   return true;
+}
+
+void SpectrumClose() {
+  if (spectrumvisible) Close();
 }
 
 bool SpectrumMPXOpen() {

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include "TEF668X.h"
+#include "audio.h"
 #include <Wire.h>
 #include <Arduino.h>
 #include <TimeLib.h>
@@ -307,6 +308,10 @@ bool LiveSsbPatch() { return patchVariant & PATCH_SSB; }
 static int32_t liveCenterHz;
 int32_t LiveCenterHz() { return liveCenterHz; }
 bool LiveVariant(bool nfm) { return liveLoaded && patchShared && (tunerVersion == 102 || tunerVersion == 205) && (patchVariant & PATCH_LIVE) && bool(patchVariant & PATCH_NFM) == nfm; }
+// One of the patches of FM: normal, polar stereo, the sound for the ESP32 or both
+static bool ForFM(byte variant) {
+  return variant == PATCH_SCA || !(variant & ~(PATCH_POLAR | PATCH_AUDIO));
+}
 static uint16_t tunedAM = 0;              // Last AM tune command, 0 when the tuner is not in AM
 static uint16_t fmRecord[2];              // The width (kHz) the two spare FM filter records hold, see setFMBandw()
 static byte fmRecordLast = 0;
@@ -399,13 +404,16 @@ static uint16_t FadeSpeed() {
   return open ? (uint16_t)-807 : 807;
 }
 
+static uint8_t muteSent = 255;                                                                    // 255: the tuner may be in any state
+static unsigned long muteTime = 0;
+
 // The air band and SSB need their own patch, and the tuner only takes a patch after a reset. The sketch
 // sends its settings again afterwards.
 static void UsePatch(byte variant, bool fm = false) {
-  if ((tunerVersion == 102 || tunerVersion == 205) && !fm && !(variant & PATCH_POLAR)) variant |= PATCH_LIVE;
+  if ((tunerVersion == 102 || tunerVersion == 205) && !fm && !(variant & (PATCH_POLAR | PATCH_AUDIO_AM))) variant |= PATCH_LIVE;
   if (patchVariant == variant && !(fm && patchShared)) return;
   // V205 uses different spare instruction ranges in the SSB and AM layouts.
-  const byte layout = PATCH_AIR | PATCH_LIVE | ((variant & PATCH_LIVE) ? PATCH_NFM : 0)
+  const byte layout = PATCH_AIR | PATCH_LIVE | PATCH_AUDIO_AM | ((variant & (PATCH_LIVE | PATCH_AUDIO_AM)) ? PATCH_NFM : 0)
                     | (tunerVersion == 205 ? PATCH_SSB : 0);
   if (patchShared && !fm && (patchVariant & layout) == (variant & layout)) {
     Tuner_Patch_Mode(tunerVersion, variant);
@@ -417,6 +425,8 @@ static void UsePatch(byte variant, bool fm = false) {
   }
   bool fast = Data_Accelerator;
   Tuner_Lock();                                                                                   // No reads by the task while the tuner starts again
+  AudioBusStop();                                                                                 // And the normal speed of the bus. AudioLoop() starts it again
+  muteSent = 255;
   devTEF_Audio_Set_Mute(1);
   Data_Accelerator = true;
   OwnFiltersGone();
@@ -436,17 +446,19 @@ static void UsePatch(byte variant, bool fm = false) {
   devTEF_Audio_Set_Mute(1);
   scaTrimDb=0;
   patchVariant = variant;
-  patchShared = variant != PATCH_NORMAL && variant != PATCH_POLAR && variant != PATCH_SCA;
+  patchShared = !ForFM(variant);
   rdsRawActive = false;
+  if (variant & PATCH_AUDIO_AM) Tuner_Sound_Start_AM();
   if (patchShared) Tuner_Patch_Mode(tunerVersion, variant);
   liveLoaded = ok && (variant & PATCH_LIVE);
+  muteSent = 255;
   tunedAM = 0;
   Data_Accelerator = fast;
   Tuner_Unlock();
-  if (variant == PATCH_NORMAL || variant == PATCH_POLAR || variant==PATCH_SCA) {
+  if (ForFM(variant)) {
     devTEF_Set_Cmd(TEF_FM, Cmd_Tune_To, 7, 1, 10000);                                            // The settings need a tuner that runs
     delay(30);                                                                                    // Settings within 10 ms of this are lost
-    if(variant!=PATCH_SCA)Tuner_Deviation_Start(tunerVersion, variant == PATCH_POLAR);
+    if (variant != PATCH_SCA) Tuner_Deviation_Start(tunerVersion, variant & PATCH_POLAR);
   }
   ApplyTunerSettings();
   for (byte gpio : coax) if (gpio != 255) devTEF_Radio_Set_GPIO(gpio);
@@ -456,10 +468,19 @@ static unsigned long deviationQuiet = 0;                                        
 
 // The peak deviation of FM since the last call, in 0.1 kHz, from the patch (V102 and V205)
 bool TEF6686::getDeviation(uint16_t &deviation) {
-  if (patchVariant != PATCH_NORMAL && patchVariant != PATCH_POLAR) return false;
+  if (!ForFM(patchVariant)) return false;
   bool ok = Tuner_Deviation(deviation);                                                           // Read in any case: it also starts the next window
   if (ok && (long)(deviationQuiet - millis()) > 0) deviation = 0;                                 // Nothing for 150 ms after a tune
   return ok;
+}
+
+// The next SetFreq() loads the patch again: something else was in the tuner (the bridge)
+void TEF6686::forgetPatch() {
+  patchVariant = 0xFF;
+}
+
+bool TEF6686::soundPatch() {
+  return patchVariant != 0xFF && patchVariant & (PATCH_AUDIO | PATCH_AUDIO_AM);
 }
 
 bool TEF6686::getIdentification(uint16_t &device, uint16_t &hw_version, uint16_t &sw_version) {
@@ -475,7 +496,7 @@ void TEF6686::power(bool mode) {
   devTEF_APPL_Set_OperationMode(mode);
   rdsRawActive = false;
   tunedAM = 0;
-  if (mode == 0 && (patchVariant == PATCH_NORMAL || patchVariant == PATCH_POLAR) && !patchShared) devTEF_Set_Cmd(TEF_FM, Cmd_Tune_To, 7, 1, 10000);
+  if (mode == 0 && ForFM(patchVariant) && !patchShared) devTEF_Set_Cmd(TEF_FM, Cmd_Tune_To, 7, 1, 10000);
 }
 
 void TEF6686::extendBW(bool yesno) {
@@ -485,7 +506,7 @@ void TEF6686::extendBW(bool yesno) {
 void TEF6686::SetFreq(uint16_t frequency, byte kHz) {
   if (Tuner_Rds2_Active()) Rds2Stop();                                                            // Another station
   // FM without a pilot can have polar stereo. V102 has room for that or for RDS2: polar stereo on the OIRT band only
-  UsePatch(tunerVersion == 205 || (tunerVersion == 102 && frequency <= 7400) ? PATCH_POLAR : PATCH_NORMAL, true);
+  UsePatch((tunerVersion == 205 || (tunerVersion == 102 && frequency <= 7400) ? PATCH_POLAR : PATCH_NORMAL) | (AudioWanted() ? PATCH_AUDIO : PATCH_NORMAL), true);
   SetKHz(kHz);
   khz = kHz;
   tunedAM = 0;
@@ -539,11 +560,18 @@ bool TEF6686::sca67(bool on){
 static const uint32_t I2C_NORMAL = 400000, I2C_FAST = 1000000;
 static uint32_t mpxClock = I2C_NORMAL;
 
+// Wire has a lock of its own: that of the tuner always goes first, or two tasks wait for each other
+static void BusClock(uint32_t clock) {
+  Tuner_Lock();
+  Wire.setClock(clock);
+  Tuner_Unlock();
+}
+
 static bool ReadSamples(int8_t *samples, uint32_t clock) {
   bool ok = true;
-  if (clock != I2C_NORMAL) Wire.setClock(clock);
+  if (clock != I2C_NORMAL) BusClock(clock);
   for (uint16_t i = 0; i < Tuner_MPX_Samples() && ok; i += 8) ok = Tuner_MPX_Read(i, samples + i);
-  if (clock != I2C_NORMAL) Wire.setClock(I2C_NORMAL);
+  if (clock != I2C_NORMAL) BusClock(I2C_NORMAL);
   return ok;
 }
 
@@ -561,13 +589,14 @@ bool TEF6686::setMPX(bool on) {
     mpxClock = I2C_FAST;
     for (uint16_t i = 0; i < 4 * Tuner_MPX_Samples() && ok && mpxClock == I2C_FAST; i += 8) {   // Both clocks have to give the same, 4 times over
       bool same = Tuner_MPX_Read(i % Tuner_MPX_Samples(), normal);
-      Wire.setClock(I2C_FAST);
+      BusClock(I2C_FAST);
       same = same && Tuner_MPX_Read(i % Tuner_MPX_Samples(), quick) && !memcmp(normal, quick, 8);
-      Wire.setClock(I2C_NORMAL);
+      BusClock(I2C_NORMAL);
       if (!same) mpxClock = I2C_NORMAL;
     }
     if (!ok) Tuner_MPX(tunerVersion, false);
   }
+  if (!on && ForFM(patchVariant) && patchVariant & PATCH_POLAR) Tuner_Deviation_Start(tunerVersion, true);   // Polar stereo again
   Data_Accelerator = fast;
   return ok;
 }
@@ -619,6 +648,11 @@ static bool cwNarrow = false;             // The patch puts the filtered tone in
 static bool samMode = false;              // SetFreqFine tuned SAM
 
 // The part below 1 kHz stays when the same frequency is set again, e.g. after a menu
+// The patch of AM that also gives the sound to the ESP32
+static byte SoundAM() {
+  return tunerVersion == 102 && AudioWanted() ? PATCH_AUDIO_AM : PATCH_NORMAL;
+}
+
 void TEF6686::SetFreqAM(uint16_t frequency, bool scan) {
   byte mode = amOnly ? demodLM : demod;
   if (mode == DEMOD_SAM && !hasSAM()) mode = DEMOD_AM;
@@ -626,7 +660,7 @@ void TEF6686::SetFreqAM(uint16_t frequency, bool scan) {
     SetFreqFine(frequency, frequency == stationFine && mode != DEMOD_SAM ? fine : 0);
     return;
   }
-  UsePatch(mode == DEMOD_NFM ? PATCH_NFM : mode == DEMOD_USB || mode == DEMOD_LSB || mode == DEMOD_CW || mode == DEMOD_RTTY || mode == DEMOD_PSK || mode == DEMOD_SAM ? PATCH_SSB : PATCH_NORMAL);
+  UsePatch(SoundAM() | (mode == DEMOD_NFM ? PATCH_NFM : mode == DEMOD_USB || mode == DEMOD_LSB || mode == DEMOD_CW || mode == DEMOD_RTTY || mode == DEMOD_PSK || mode == DEMOD_SAM ? PATCH_SSB : PATCH_NORMAL));
   TuneAM(frequency);
   liveCenterHz = frequency * 1000L;
 }
@@ -647,7 +681,7 @@ void TEF6686::SetFreqFine(unsigned int frequency, byte hundredths) {
   static long last = 0;
   bool air = frequency > FREQ_SW_END;
   byte mode = air ? demodAIR : amOnly ? demodLM : demod;
-  UsePatch((air ? PATCH_AIR : PATCH_NORMAL) | (mode == DEMOD_NFM ? PATCH_NFM : PATCH_SSB));
+  UsePatch((air ? PATCH_AIR : PATCH_NORMAL) | SoundAM() | (mode == DEMOD_NFM ? PATCH_NFM : PATCH_SSB));
   fine = hundredths;
   stationFine = frequency;
   long half = air ? 0 : 500;                                                                    // The patch for LW, MW and SW tunes 0.5 kHz higher
@@ -702,7 +736,7 @@ void TEF6686::SetFreqAIR(unsigned int frequency, int tens) {
     else SetFreqFine(frequency, frequency == stationFine ? fine : 0);
     return;
   }
-  UsePatch(PATCH_AIR);
+  UsePatch(PATCH_AIR | SoundAM());
   // The 8.33 kHz channels are shown as 8 and 17 kHz above a multiple of 25 kHz: 8.3 and 16.7 kHz. The tuner
   // has steps of 10 kHz, the patch adds the rest in 100 Hz (see microcode/11-vhf-fine-tuning.md).
   unsigned int part = frequency % FREQ_AIR_CHANNEL;
@@ -952,15 +986,22 @@ void TEF6686::setEQ(bool eq) {
 
 static bool monoAsked = false;
 
+static bool Polar() {
+  return ForFM(patchVariant) && patchVariant & PATCH_POLAR;
+}
+
 // With the patch of polar stereo, that of the decoder when there is no pilot. It is checked every 100 ms
 bool TEF6686::getStereoStatus() {
-  if(patchVariant==PATCH_SCA)return false;
-  static unsigned long timer = 0;
+  if (patchVariant == PATCH_SCA) return false;
+  static unsigned long timer = 0, asked = 0;
   static bool polar = false;
+  static bool stereo = false;
   uint16_t status;
-  bool stereo = 0;
+  if (millis() - asked < 50) return stereo || (Polar() && polar);                                 // The pilot detector of the tuner is slower than that
+  asked = millis();
+  stereo = false;
   if (1 == devTEF_Radio_Get_Stereo_Status(&status)) stereo = ((status >> 15) & 1) ? 1 : 0;
-  if (patchVariant != PATCH_POLAR) return stereo;
+  if (!Polar()) return stereo;
   if (millis() - timer >= 100) {
     timer = millis();
     polar = Tuner_Polar(monoAsked || stereo) && !stereo;
@@ -971,7 +1012,7 @@ bool TEF6686::getStereoStatus() {
 void TEF6686::setMono(bool mono) {
   monoAsked = mono;
   devTEF_Radio_Set_Stereo_Min(mono);
-  if (mono && patchVariant == PATCH_POLAR) Tuner_Polar(true);                                     // The status is not asked for in mono
+  if (mono && Polar()) Tuner_Polar(true);                                     // The status is not asked for in mono
 }
 
 static int8_t volumeSet = 0;
@@ -1013,14 +1054,27 @@ static void SetCarrierNoise(float ratio) {
 static void MeasureStrength(uint16_t address, byte cells) {
   static const byte READS = 16;
   static float second = 0, fourth = 0;
-  float s = 0, f = 0;
-  for (byte i = 0; i < READS; i++) {
-    uint16_t value;
-    if (!ReadMemory(address + i % cells, value)) return;
-    float x = (int16_t)value / 1024.0f;
-    s += x * x;
-    f += x * x * x * x;
+  static float s, f;
+  static byte done = 0;
+  if (done == 0) s = f = 0;
+  bool ok = true;
+  const byte until = AudioBusActive() ? done + 4 : READS;                                         // The sound over WiFi or USB waits meanwhile: a quarter at a time, see updateLevel()
+  while (ok && done < until) {
+    uint16_t values[4];
+    bool fast = Data_Accelerator;
+    Data_Accelerator = true;
+    const byte n = cells >= 4 && Tuner_Read_Memory4(address + done % cells, values) ? 4 : 1;      // Side by side: 4 in one command, with the patch that can do it
+    Data_Accelerator = fast;
+    if (n == 1) ok = ReadMemory(address + done % cells, values[0]);
+    for (byte i = 0; ok && i < n; i++, done++) {
+      float x = (int16_t)values[i] / 1024.0f;
+      s += x * x;
+      f += x * x * x * x;
+    }
   }
+  if (ok && done < READS) return;
+  done = 0;
+  if (!ok) return;
   if (carrierReads == 0) second = fourth = carrierNoise = 0;
   if (carrierReads < 12) carrierReads++;
   second += (s / READS - second) / carrierReads;
@@ -1066,7 +1120,7 @@ void TEF6686::updateLevel() {
   if (tunedAM == 0 || patchVariant & PATCH_NFM) {
     if (noiseCut != 0) CutNoise(0);
     loaded = patchVariant;
-    if (millis() - timer < 100) return;
+    if (millis() - timer < (AudioBusActive() ? audioTune[5] : 100)) return;
     timer = millis();
     if (tunedAM != 0) MeasureStrength(tunerVersion == 102 ? 0x051A : 0x0533, 1);
     else MeasureStrength(tunerVersion == 102 ? 0x0498 : 0x04A8, 8);                               // The last 8 samples
@@ -1155,14 +1209,26 @@ void TEF6686::updateLevel() {
   }
 }
 
+extern bool speakerOff;                                                                            // See Tuner_Drv_Lithio.cpp
+
+// The squelch says it at every pass. The tuner hears it when it changes, and four times a second in case it missed one
+static bool MuteNews(uint8_t state) {
+  if (state == muteSent && millis() - muteTime < 250) return false;
+  muteSent = state;
+  muteTime = millis();
+  return true;
+}
+
 void TEF6686::setMute() {
   mute = true;
+  if (!MuteNews(1 | mpxmode << 1 | speakerOff << 2)) return;
   if (mpxmode) devTEF_Radio_Specials(0);
   devTEF_Audio_Set_Mute(1);
 }
 
 void TEF6686::setUnMute() {
   mute = false;
+  if (!MuteNews(mpxmode << 1 | speakerOff << 2)) return;
   if (mpxmode) devTEF_Radio_Specials(1);
   devTEF_Audio_Set_Mute(0);
 }
@@ -1252,22 +1318,42 @@ bool TEF6686::getStatusAM(int16_t &level, uint16_t &noise, uint16_t &cochannel, 
 
 // Takes the raw bits out of the buffer of the tuner, one group per call. False when there is none
 bool TEF6686::readRDSRaw() {
-  if (millis() - rdsRawTimer >= 27) {                                                             // 32 bits take 27 ms
+  static const uint32_t BLOCK = 26947;                                                            // The time of 32 bits, 1187.5 a second, in microseconds
+  static uint32_t next = 0, all = 0;                                                              // When the next ones are there, and when everything that waits is taken
+  uint32_t now = micros();
+  if (millis() - rdsRawTimer > 200) next = all = now;                                             // Not asked for a while
+  if ((int32_t)(now - next) >= 0) {
     rdsRawTimer = millis();
+    const bool drain = (int32_t)(now - all) >= 0;                                                 // Once a second until there is no more, as the clocks differ
     uint16_t stat;
     uint32_t bits;
     bool fast = Data_Accelerator;
     Data_Accelerator = true;
-    for (byte i = 0; i < 10; i++) {
-      if (!devTEF_Radio_Get_RDS_Raw(&stat, &bits)) { rdsDiag.ioErrors++; break; }
-      if (!bitRead(stat, 15)) { rdsDiag.empty++; break; }
+    Tuner_Lock();                                                                                 // Four in one go: every change of owner of the bus takes time from the sound
+    for (byte i = 0; i < 10 && (drain || (int32_t)(now - next) >= 0); i++) {
+      if (i == 4 || i == 8) {                                                                     // But ten take longer than the tuner keeps the sound
+        Tuner_Unlock();
+        Tuner_Lock();
+      }
+      const bool readOK = devTEF_Radio_Get_RDS_Raw(&stat, &bits);
+      if (!readOK) rdsDiag.ioErrors++;
+      else if (!bitRead(stat, 15)) rdsDiag.empty++;
+      if (!readOK || !bitRead(stat, 15)) {                        // Not yet: again at the next pass
+        next = drain ? now + BLOCK / 2 : now + 2000;
+        break;
+      }
       rdsDiag.words++;
       if (bitRead(stat, 14)) {
-        rdsDiag.lost++;
-        rdsRaw.reset();                                                                         // Bits were lost
+        rdsDiag.lost++;                                                                    // Bits were lost
+        rdsRaw.reset();
+        all = now;
       }
       rdsRaw.add(bits);
+      next += BLOCK;
+      if ((int32_t)(now - next) > (int32_t)BLOCK) next = now;                                     // Behind: as fast as they come
     }
+    if (drain) all = now + 1000000;
+    Tuner_Unlock();
     Data_Accelerator = fast;
     rds.hasRDS = rdsRaw.synced();
   }
@@ -2905,6 +2991,7 @@ void TEF6686::tone(uint16_t time, int16_t amplitude, uint16_t frequency) {
 
 // The tone generator plays through the audio path, so the audio is unmuted for it
 void TEF6686::toneStart(int16_t amplitude, uint16_t frequency) {
+  muteSent = 255;
   devTEF_Audio_Set_Mute(0);
   if (noiseCut != 0) devTEF_Audio_Set_Volume(volumeSet);                                          // The tones are not noise
   devTEF_Radio_Set_Wavegen(1, amplitude, frequency);

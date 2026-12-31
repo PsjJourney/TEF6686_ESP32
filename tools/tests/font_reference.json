@@ -1,0 +1,82 @@
+{
+  "FONT16": {
+    "count": 704,
+    "ascent": 13,
+    "descent": 4,
+    "maxDescent": 5,
+    "metrics_crc": 2396980839,
+    "pixels_crc": 2737578259
+  },
+  "FONT28": {
+    "count": 704,
+    "ascent": 21,
+    "descent": 6,
+    "maxDescent": 7,
+    "metrics_crc": 4043440087,
+    "pixels_crc": 3171103682
+  },
+  "FONT48": {
+    "count": 26,
+    "ascent": 37,
+    "descent": 12,
+    "maxDescent": 12,
+    "metrics_crc": 3227985791,
+    "pixels_crc": 3074931618
+  },
+  "FONT16_CHS": {
+    "count": 669,
+    "ascent": 13,
+    "descent": 4,
+    "maxDescent": 4,
+    "metrics_crc": 4084549463,
+    "pixels_crc": 2201079579
+  },
+  "FONT28_CHS": {
+    "count": 560,
+    "ascent": 22,
+    "descent": 7,
+    "maxDescent": 7,
+    "metrics_crc": 1871064448,
+    "pixels_crc": 69868892
+  },
+  "FREQFONT0": {
+    "count": 11,
+    "ascent": 55,
+    "descent": 13,
+    "maxDescent": 13,
+    "metrics_crc": 1818211228,
+    "pixels_crc": 3728003653
+  },
+  "FREQFONT1": {
+    "count": 11,
+    "ascent": 55,
+    "descent": 13,
+    "maxDescent": 13,
+    "metrics_crc": 47403078,
+    "pixels_crc": 2740388075
+  },
+  "FREQFONT2": {
+    "count": 11,
+    "ascent": 55,
+    "descent": 13,
+    "maxDescent": 13,
+    "metrics_crc": 2564387421,
+    "pixels_crc": 713835705
+  },
+  "FREQFONT3": {
+    "count": 11,
+    "ascent": 55,
+    "descent": 13,
+    "maxDescent": 13,
+    "metrics_crc": 2958427496,
+    "pixels_crc": 881116899
+  },
+  "FREQFONT4": {
+    "count": 11,
+    "ascent": 55,
+    "descent": 13,
+    "maxDescent": 13,
+    "metrics_crc": 699921324,
+    "pixels_crc": 2393172340
+  }
+}

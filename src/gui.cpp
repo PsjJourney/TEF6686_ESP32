@@ -1,5 +1,6 @@
 #include "SignalScale.h"
 #include "gui.h"
+#include "audio.h"
 #include "menugraphics.h"
 #include "spectrum.h"
 #include "theme_editor.h"
@@ -10,6 +11,7 @@
 #include "splash.h"
 #include "Tuner_Interface.h"
 #include <WiFi.h>
+#include "bt.h"
 #include <Wire.h>
 #include <EEPROM.h>
 #include "settings_storage.h"
@@ -54,7 +56,7 @@ int LiveMutedInk() { return BackgroundColor; }
 bool LivePaletteActive() { return scopeColors; }
 extern bool FMTuned();
 bool SyncLivePalette() {
-  const bool available = (TEF == 102 || TEF == 205) && band > BAND_GAP && band <= BAND_AIR && !FMTuned();
+  const bool available = !AudioWanted() && (TEF == 102 || TEF == 205) && band > BAND_GAP && band <= BAND_AIR && !FMTuned();
   const bool changed = scopeColors != available;
   scopeColors = available;
   return changed;
@@ -814,15 +816,15 @@ void BuildAFScreen() {
 
 void MenuPageBackground() {
   switch (ThemeBase()) {
-    case 7: drawMenuImage(tft, 0, 0, configurationbackground_wo); break;
-    default: drawMenuImage(tft, 0, 0, configurationbackground); break;
+    case 7: tft.pushImage (0, 0, 320, 240, configurationbackground_wo); break;
+    default: tft.pushImage (0, 0, 320, 240, configurationbackground); break;
   }
 }
 
 void MenuLineBackground(byte position, bool selected) {
   switch (ThemeBase()) {
-    case 7: drawMenuImage(FullLineSprite, -8, -(position + 2), configurationbackground_wo); break;
-    default: drawMenuImage(FullLineSprite, -8, -(position + 2), configurationbackground); break;
+    case 7: FullLineSprite.pushImage (-8, -(position + 2), 320, 240, configurationbackground_wo); break;
+    default: FullLineSprite.pushImage (-8, -(position + 2), 320, 240, configurationbackground); break;
   }
 
   if (selected) {
@@ -837,6 +839,13 @@ void MenuLineBackground(byte position, bool selected) {
 static const char* LongPSLabel() {
   if (showlongps == 2) return "PS + LPS";
   return showlongps ? textUI(31) : textUI(30);
+}
+
+static String VolumeText() {
+  return BtConnected() ? String(BtVolume()) : (VolSet > 0 ? "+" : "") + String(VolSet, DEC);
+}
+static const char *VolumeUnit() {
+  return BtConnected() ? "%" : "dB";
 }
 
 void ShowOneLine(byte position, byte item, bool selected) {
@@ -869,9 +878,9 @@ void ShowOneLine(byte position, byte item, bool selected) {
 
           FullLineSprite.setTextDatum(TR_DATUM);
           FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
-          FullLineSprite.drawString("dB", 298, 2);
+          FullLineSprite.drawString(VolumeUnit(), 298, 2);
           FullLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
-          FullLineSprite.drawString((VolSet > 0 ? "+" : "") + String(VolSet, DEC), 258, 2);
+          FullLineSprite.drawString(VolumeText(), 258, 2);
           break;
 
         case DISPLAYSETTINGS:
@@ -1797,6 +1806,16 @@ void ShowOneLine(byte position, byte item, bool selected) {
           FullLineSprite.drawString(String(amscansens), 298, 2);
           break;
 
+        case AUDIOSETTINGS:
+          FullLineSprite.setTextDatum(TL_DATUM);
+          FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
+          FullLineSprite.drawString("Audio", 6, 2);
+
+          FullLineSprite.setTextDatum(TR_DATUM);
+          FullLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
+          FullLineSprite.drawString(AudioText(), 298, 2);
+          break;
+
         case CONNECTIVITY:
           FullLineSprite.setTextDatum(TL_DATUM);
           FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
@@ -1871,6 +1890,16 @@ void ShowOneLine(byte position, byte item, bool selected) {
           break;
 
 
+        case AUDIOSETTINGS:
+          FullLineSprite.setTextDatum(TL_DATUM);
+          FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
+          FullLineSprite.drawString("Bluetooth", 6, 2);
+
+          FullLineSprite.setTextDatum(TR_DATUM);
+          FullLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
+          FullLineSprite.drawString(BtText(), 298, 2);
+          break;
+
         case CONNECTIVITY:
           FullLineSprite.setTextDatum(TL_DATUM);
           FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
@@ -1937,10 +1966,10 @@ void ShowOneButton(byte item, bool selected) {
 
           PSSprite.setTextDatum(TL_DATUM);
           PSSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
-          PSSprite.drawString("dB", 77, 15);
+          PSSprite.drawString(VolumeUnit(), 77, 15);
           PSSprite.setTextDatum(TR_DATUM);
           PSSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
-          PSSprite.drawString((VolSet > 0 ? "+" : "") + String(VolSet, DEC), 73, 15);
+          PSSprite.drawString(VolumeText(), 73, 15);
           break;
 
         case DISPLAYSETTINGS:
@@ -2880,6 +2909,15 @@ void ShowOneButton(byte item, bool selected) {
           PSSprite.drawString(String(amscansens), 75, 15);
           break;
 
+        case AUDIOSETTINGS:
+          PSSprite.setTextDatum(TC_DATUM);
+          PSSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
+          PSSprite.drawString("Audio", 75, 1);
+
+          PSSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
+          PSSprite.drawString(AudioText(), 75, 15);
+          break;
+
         case CONNECTIVITY:
           PSSprite.setTextDatum(TC_DATUM);
           PSSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
@@ -2949,6 +2987,15 @@ void ShowOneButton(byte item, bool selected) {
           PSSprite.drawString(String(fmscansens), 75, 15);
           break;
 
+        case AUDIOSETTINGS:
+          PSSprite.setTextDatum(TC_DATUM);
+          PSSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
+          PSSprite.drawString("Bluetooth", 75, 1);
+
+          PSSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
+          PSSprite.drawString(BtText(), 75, 15);
+          break;
+
         case CONNECTIVITY:
           PSSprite.setTextDatum(TC_DATUM);
           PSSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
@@ -2992,8 +3039,8 @@ void ShowOneButton(byte item, bool selected) {
 void BuildBWSelector() {
   BWsettemp = BWPosition(BWset);
   switch (ThemeBase()) {
-    case 7: drawMenuImage(tft, 0, 0, configurationbackground_wo); break;
-    default: drawMenuImage(tft, 0, 0, configurationbackground); break;
+    case 7: tft.pushImage (0, 0, 320, 240, configurationbackground_wo); break;
+    default: tft.pushImage (0, 0, 320, 240, configurationbackground); break;
   }
   tftPrint(ACENTER, textUI(285), 160, 6, PrimaryColor, PrimaryColorSmooth, 16);
   showBWSelector();
@@ -3005,8 +3052,8 @@ void showBWSelector() {
 
 void BuildFreqKeypad() {
   switch (ThemeBase()) {
-    case 7: drawMenuImage(tft, 0, 0, configurationbackground_wo); break;
-    default: drawMenuImage(tft, 0, 0, configurationbackground); break;
+    case 7: tft.pushImage(0, 0, 320, 240, configurationbackground_wo); break;
+    default: tft.pushImage(0, 0, 320, 240, configurationbackground); break;
   }
   tftPrint(ACENTER, textUI(327), 160, 6, PrimaryColor, PrimaryColorSmooth, 16);
   showFreqKeypad();
@@ -3094,8 +3141,8 @@ void showFreqKeypad() {
 
 void BuildFreqBandPicker() {
   switch (ThemeBase()) {
-    case 7: drawMenuImage(tft, 0, 0, configurationbackground_wo); break;
-    default: drawMenuImage(tft, 0, 0, configurationbackground); break;
+    case 7: tft.pushImage (0, 0, 320, 240, configurationbackground_wo); break;
+    default: tft.pushImage (0, 0, 320, 240, configurationbackground); break;
   }
   tftPrint(ACENTER, textUI(327), 160, 6, PrimaryColor, PrimaryColorSmooth, 16);
   showFreqBandPicker();
@@ -3482,13 +3529,13 @@ static bool cleardone;                                   // clear result is on s
 
 static void ClearPopupRedraw(int title) {                // fresh popup for the result of a clear action
   switch (ThemeBase()) {
-    case 7: drawMenuImage(tft, 13, 30, popupbackground_wo); break;
-    default: drawMenuImage(tft, 13, 30, popupbackground); break;
+    case 7: tft.pushImage(13, 30, 292, 170, popupbackground_wo); break;
+    default: tft.pushImage(13, 30, 292, 170, popupbackground); break;
   }
   Infoboxprint(textUI(title));
   switch (ThemeBase()) {
-    case 7: drawMenuImage(OneBigLineSprite, -11, -88, popupbackground_wo); break;
-    default: drawMenuImage(OneBigLineSprite, -11, -88, popupbackground); break;
+    case 7: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground_wo); break;
+    default: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground); break;
   }
   OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
   OneBigLineSprite.setTextDatum(TC_DATUM);
@@ -3554,6 +3601,7 @@ static bool CueMenuValue(byte previousAudiofeedback) {
         case ITEM3: return CueMenuChoice(audiomode, 2);  // Stereo, MPX
         case ITEM7: return CueMenuChoice(fmdeemphasis, DEEMPHASIS_COUNT);
         case ITEM8: return CueMenuToggle(pisquelch);
+        case ITEM9: return CueMenuChoice(AudioOutput(), AUDIO_OUTPUTS);
       }
       break;
     case DISPLAYSETTINGS:
@@ -3636,6 +3684,18 @@ static void StepEdge(unsigned int &edge, bool up, unsigned int low, unsigned int
   else edge = edge <= low ? high : max(edge - 10, low);
 }
 
+// Also from AudioLoop(), when another device shows up
+void ShowBtList() {
+  switch (ThemeBase()) {
+    case 7: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground_wo); break;
+    default: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground); break;
+  }
+  OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
+  OneBigLineSprite.setTextDatum(TC_DATUM);
+  OneBigLineSprite.drawString(BtListText(), 135, 0);
+  OneBigLineSprite.pushSprite(24, 118);
+}
+
 void MenuUpDown(bool dir) {
   if (menuopen && IsSetupPage(menupage)) { AdjustSetupMenu(dir); return; }
   if (!menuopen) {
@@ -3651,8 +3711,8 @@ void MenuUpDown(bool dir) {
   } else {
     const byte previousAudiofeedback = audiofeedback;
     switch (ThemeBase()) {
-      case 7: drawMenuImage(OneBigLineSprite, -11, -88, popupbackground_wo); break;
-      default: drawMenuImage(OneBigLineSprite, -11, -88, popupbackground); break;
+      case 7: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground_wo); break;
+      default: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground); break;
     }
 
     OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
@@ -3818,7 +3878,8 @@ void MenuUpDown(bool dir) {
       case AUDIOSETTINGS:
         switch (menuoption) {
           case ITEM1:
-            if (dir) {
+            if (BtConnected()) BtVolumeStep(dir);                                               // What plays gets it, not the radio
+            else if (dir) {
               VolSet++;
               if (VolSet > VOL_MAX) VolSet = VOL_MAX;
             } else {
@@ -3828,12 +3889,12 @@ void MenuUpDown(bool dir) {
 
             OneBigLineSprite.setTextDatum(TL_DATUM);
             OneBigLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
-            OneBigLineSprite.drawString("dB", 155, 0);
+            OneBigLineSprite.drawString(VolumeUnit(), 155, 0);
             OneBigLineSprite.setTextDatum(TR_DATUM);
             OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
-            OneBigLineSprite.drawString((VolSet > 0 ? "+" : "") + String(VolSet, DEC), 135, 0);
+            OneBigLineSprite.drawString(VolumeText(), 135, 0);
             OneBigLineSprite.pushSprite(24, 118);
-            radio.setVolume(VolSet);
+            if (!BtConnected()) radio.setVolume(VolSet);
             break;
 
           case ITEM2:
@@ -3940,6 +4001,18 @@ void MenuUpDown(bool dir) {
 
             OneBigLineSprite.drawString((pisquelch ? textUI(31) : textUI(30)), 135, 0);
             OneBigLineSprite.pushSprite(24, 118);
+            break;
+
+          case ITEM9:
+            AudioChoose((AudioOutput() + (dir ? 1 : AUDIO_OUTPUTS - 1)) % AUDIO_OUTPUTS);
+
+            OneBigLineSprite.drawString(AudioText(), 135, 0);
+            OneBigLineSprite.pushSprite(24, 118);
+            break;
+
+          case ITEM10:
+            BtListTurn(dir);
+            ShowBtList();
             break;
         }
         break;
@@ -4066,12 +4139,12 @@ void MenuUpDown(bool dir) {
             doTheme();
             switch (ThemeBase()) {
               case 7:
-                drawMenuImage(OneBigLineSprite, -11, -88, popupbackground_wo);
-                drawMenuImage(tft, 13, 30, popupbackground_wo);
+                OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground_wo);
+                tft.pushImage (13, 30, 292, 170, popupbackground_wo);
                 break;
               default:
-                drawMenuImage(OneBigLineSprite, -11, -88, popupbackground);
-                drawMenuImage(tft, 13, 30, popupbackground);
+                OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground);
+                tft.pushImage (13, 30, 292, 170, popupbackground);
                 break;
             }
 
@@ -4881,28 +4954,33 @@ void DoMenu() {
     return;
   }
 
+  if (!menuopen && BtMode() && menupage == CONNECTIVITY && menuoption == ITEM3) {                   // There is no room for Wi-Fi now: first another output for the sound
+    cueError();
+    return;
+  }
+
   if (!menuopen) {
     cueOpen();
     if (menupage != INDEX) {
       menuopen = true;
       switch (ThemeBase()) {
-        case 7: drawMenuImage(tft, 13, 30, popupbackground_wo); break;
-        default: drawMenuImage(tft, 13, 30, popupbackground); break;
+        case 7: tft.pushImage (13, 30, 292, 170, popupbackground_wo); break;
+        default: tft.pushImage (13, 30, 292, 170, popupbackground); break;
       }
       showMenuOpenTouchButtons();
 
       if (menupage == CONNECTIVITY && menuoption == ITEM3) {
         switch (ThemeBase()) {
-          case 7: drawMenuImage(tft, 0, 0, configurationbackground_wo); break;
-          default: drawMenuImage(tft, 0, 0, configurationbackground); break;
+          case 7: tft.pushImage (0, 0, 320, 240, configurationbackground_wo); break;
+          default: tft.pushImage (0, 0, 320, 240, configurationbackground); break;
         }
         tftPrint(ACENTER, (textUI(SetupMenuTitle(menupage))), 160, 6, ActiveColor, ActiveColorSmooth, 16);
       }
     }
 
     switch (ThemeBase()) {
-      case 7: drawMenuImage(OneBigLineSprite, -11, -88, popupbackground_wo); break;
-      default: drawMenuImage(OneBigLineSprite, -11, -88, popupbackground); break;
+      case 7: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground_wo); break;
+      default: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground); break;
     }
 
     OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
@@ -5043,12 +5121,12 @@ void DoMenu() {
 
             OneBigLineSprite.setTextDatum(TL_DATUM);
             OneBigLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
-            OneBigLineSprite.drawString("dB", 155, 0);
+            OneBigLineSprite.drawString(VolumeUnit(), 155, 0);
             OneBigLineSprite.setTextDatum(TR_DATUM);
             OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
-            OneBigLineSprite.drawString((VolSet > 0 ? "+" : "") + String(VolSet, DEC), 135, 0);
+            OneBigLineSprite.drawString(VolumeText(), 135, 0);
             OneBigLineSprite.pushSprite(24, 118);
-            radio.setVolume(VolSet);
+            if (!BtConnected()) radio.setVolume(VolSet);
             break;
 
           case ITEM2:
@@ -5118,6 +5196,19 @@ void DoMenu() {
 
             OneBigLineSprite.drawString((pisquelch ? textUI(31) : textUI(30)), 135, 0);
             OneBigLineSprite.pushSprite(24, 118);
+            break;
+
+          case ITEM9:
+            Infoboxprint("Audio");
+
+            OneBigLineSprite.drawString(AudioText(), 135, 0);
+            OneBigLineSprite.pushSprite(24, 118);
+            break;
+
+          case ITEM10:
+            Infoboxprint("Bluetooth");
+            BtList(true);
+            ShowBtList();
             break;
         }
         break;
@@ -5856,8 +5947,8 @@ void DoMenu() {
       OneBigLineSprite.drawString(textUI(216), 135, 0);
       OneBigLineSprite.pushSprite(24, 118);
       switch (ThemeBase()) {
-        case 7: drawMenuImage(OneBigLineSprite, -11, -118, popupbackground_wo); break;
-        default: drawMenuImage(OneBigLineSprite, -11, -118, popupbackground); break;
+        case 7: OneBigLineSprite.pushImage(-11, -118, 292, 170, popupbackground_wo); break;
+        default: OneBigLineSprite.pushImage(-11, -118, 292, 170, popupbackground); break;
       }
       OneBigLineSprite.drawString(String(memstartpos + 1) + " - " + String(memstoppos + 1) + " " + String(textUI(277)), 135, 0);
       OneBigLineSprite.pushSprite(24, 148);
@@ -5867,6 +5958,7 @@ void DoMenu() {
     if (menupage == CONNECTIVITY && menuoption == ITEM2) {
       tryWiFi();
     }
+    if (menupage == AUDIOSETTINGS && menuoption == ITEM10) BtListTake();
 
     if (menupage == DISPLAYSETTINGS && menuoption == ITEM9 && ThemeMenuClose()) {             // The theme list ended on the editor
       menuopen = false;
@@ -5981,7 +6073,7 @@ void drawButton(const char* text, int x, int y, int w, int h, bool active, bool 
   tft.drawRect(x - 2, y - 2, w + 4, h + 4, outline);
   tft.drawRect(x - 1, y - 1, w + 2, h + 2, outline);
 
-  const uint16_t *picture = ThemeBase() == 7 ? bwselector_wo : bwselector;
+  const PackedPicture &picture = ThemeBase() == 7 ? bwselector_wo : bwselector;
   if (w == 70 && h == 30) {
     tft.pushImage(x, y, 70, 30, picture);
   } else {
@@ -6090,8 +6182,8 @@ String SetupMenuValue(byte page, byte item) {
 }
 static void DrawSetupValue() {
   switch (ThemeBase()) {
-    case 7: drawMenuImage(OneBigLineSprite, -11, -88, popupbackground_wo); break;
-    default: drawMenuImage(OneBigLineSprite, -11, -88, popupbackground); break;
+    case 7: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground_wo); break;
+    default: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground); break;
   }
   OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
   OneBigLineSprite.setTextDatum(TC_DATUM);
@@ -6133,7 +6225,7 @@ void SetupPrompt(int label) {
   // Clear only the title band: a one-line prompt sits on the second row of a two-line one,
   // so the texts would overlap (issue #968)
   tft.setViewport(13, 30, 292, 88);
-  drawMenuImage(tft, 0, 0, ThemeBase() == 7 ? popupbackground_wo : popupbackground);
+  tft.pushImage(0, 0, 292, 170, ThemeBase() == 7 ? popupbackground_wo : popupbackground);
   tft.resetViewport();
   DrawSetupTitle(textUI(label), 48, ActiveColor, ActiveColorSmooth);
 }
@@ -6153,8 +6245,9 @@ static void CueSetupValue() {
   const byte count = SetupValueCount();
   if (count == 2) cueOnOff(setupValue); else cuePosition(setupValue, count);
 }
-// Contributors as on GitHub (the list of the repository, by number of commits), after the names that were here before
+// This fork first, then the contributors as on GitHub (the list of the repository, by number of commits), after the names that were here before
 static const char *const contributors[] = {
+  MOD_AUTHOR " (" MOD_VERSION ")",
   "ohmytime", "HyperDX", "MCelliotG", "andimik", "DXHR05", "NoobishSVK", "yo2ldk", "Justin_Peng(Portable)", "Overland DX",
   "elektronik232", "KOTYA8", "mrwish7", "lxsxl", "leryfm", "marsel90-1", "lawendel", "KB8U",
   "kazek", "flyoob", "jayyysmith1103", "dxsphere", "asherrf", "DitraXp", "AmateurAudioDude", "djgraco", "Chuterix", "kkonradpl",
@@ -6200,7 +6293,7 @@ static void ShowAbout() {
   tft.drawRoundRect(10, 6, 300, 230, 5, ActiveColor);
   tft.fillRoundRect(12, 8, 296, 226, 5, BackgroundColor);
   tftPrint(ACENTER, textUI(71), 155, 13, ActiveColor, ActiveColorSmooth, 28);
-  tftPrint(ACENTER, "PE5PVB", 155, 38, PrimaryColor, PrimaryColorSmooth, 16);
+  tftPrint(ACENTER, "PE5PVB + " MOD_AUTHOR, 155, 38, PrimaryColor, PrimaryColorSmooth, 16);
   SplashFinalFrame(148);
   tftPrint(ACENTER, "github.com/PE5PVB/TEF6686_ESP32", 155, 215, ActiveColor, ActiveColorSmooth, 16);
   if (hardwaremodel == PORTABLE_TOUCH_ILI9341) {
@@ -6231,7 +6324,7 @@ void OpenSetupMenu() {
     ShowAbout();
     return;
   }
-  drawMenuImage(tft, 13, 30, ThemeBase() == 7 ? popupbackground_wo : popupbackground);
+  tft.pushImage(13, 30, 292, 170, ThemeBase() == 7 ? popupbackground_wo : popupbackground);
   showMenuOpenTouchButtons();
   int label = SetupMenuLabel(menupage, menuitem);
   if (DeviceRow(menuitem) == DEV_CALIBRATE) label = 346;

@@ -727,6 +727,8 @@ class TEF6686 {
     void logRDSDiagnostics(); // Read-only snapshot; caller controls rate and serial ownership.
     void SetFreq(uint16_t frequency, byte kHz = 0);                                             // FM in 10 kHz, plus 0 to 9 kHz
     bool getDeviation(uint16_t &deviation);
+    void forgetPatch();
+    bool soundPatch();                                                                          // The patch gives the sound to the ESP32, see audio.h
     bool setMPX(bool on);
     bool sca67(bool on);
     bool scaLive();

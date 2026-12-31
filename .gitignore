@@ -6,3 +6,15 @@ firmware/
 __pycache__/
 *.pyc
 TEF6686_ESP32.ino.cpp
+
+# Never: a backup of a radio holds the name and the password of the Wi-Fi network
+sauvegardes/
+backup*/
+*.bin
+*.img
+*.elf
+
+# Measurements and recordings
+mesure_son.json
+*.log
+*.wav

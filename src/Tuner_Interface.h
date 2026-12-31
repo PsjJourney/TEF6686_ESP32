@@ -2,11 +2,19 @@
 #define TUNER_INTERFACE_H
 
 void Tuner_I2C_Init();
-enum { PATCH_NORMAL = 0, PATCH_AIR = 1, PATCH_SSB = 2, PATCH_NFM = 4, PATCH_POLAR = 8, PATCH_SCA = 24, PATCH_LIVE = 32 };           // Changes to the patch; the air band goes with one of the others
+enum { PATCH_NORMAL = 0, PATCH_AIR = 1, PATCH_SSB = 2, PATCH_NFM = 4, PATCH_POLAR = 8, PATCH_AUDIO = 16, PATCH_AUDIO_AM = 32, PATCH_SCA = 72, PATCH_LIVE = 128 };           // Changes to the patch; the air band goes with one of the others, and so does the sound of AM
+static_assert((PATCH_SCA & (PATCH_AUDIO | PATCH_AUDIO_AM | PATCH_LIVE)) == 0,
+              "SCA must not select audio or LiveRF patches");
+static_assert((PATCH_LIVE & (PATCH_AUDIO | PATCH_AUDIO_AM)) == 0,
+              "LiveRF and audio need separate flags");
 bool Tuner_Patch(byte TEF, byte variant = PATCH_NORMAL, bool fast = false);
+uint16_t Tuner_Audio_Speed();
 void Tuner_Patch_Mode(byte TEF, byte variant);
+void Tuner_Sound_Start_AM();
 void Tuner_Write_Memory(uint16_t address, uint16_t value);
 bool Tuner_Read_Memory(uint16_t address, uint16_t &value);
+void Tuner_BlackBox();
+bool Tuner_Read_Memory4(uint16_t address, uint16_t *values);                       // 4 words in one command, with the patch for FM
 void Tuner_Set_KHz(byte TEF, byte khz);
 #define MPX_SAMPLES 512
 bool Tuner_MPX(byte TEF, bool on);
@@ -38,7 +46,7 @@ bool Tuner_ReadBuffer(unsigned char *buf, uint16_t len);
 bool Tuner_Table_Write(const unsigned char *tab);
 void Tuner_Reset(void);
 bool Tuner_Find();
-#endif
 bool Tuner_SCA_Check(bool route);
 extern byte scaError;
 extern char scaFault[36];
+#endif

@@ -4,6 +4,7 @@
 #include <Wire.h>
 
 extern byte displayflip;
+extern volatile uint32_t loopBeat;                                                              // See audio.cpp: who looks at the buttons is not stuck
 
 static bool busError;
 static uint8_t keyState = 0xFF;
@@ -66,6 +67,7 @@ uint8_t AttakyKeys() {
 }
 
 int AttakyReadButton(uint8_t pin) {
+  loopBeat = millis() | 1;
   if (pin < ATTAKY_BUTTON) return digitalRead(pin);
   uint8_t key = pin - ATTAKY_BUTTON;
   if (key > 7) return HIGH;
