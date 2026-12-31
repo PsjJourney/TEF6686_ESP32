@@ -1206,6 +1206,7 @@ void loop() {
   AboutTick();
   wifiPoll();
   LogRDSDiagnostics();
+  if (spectrumvisible || SpectrumLive()) DrawLocalPresetName(nullptr, 0);                       // The scope replaces PS/LOC; release its retained font before allocating/drawing.
   if (SpectrumLoop()) return;                                                                   // Sweep in progress or input taken by the spectrum view
   radio.amOnly = band == BAND_LW || band == BAND_MW;
   radio.updateLevel();
@@ -3210,14 +3211,14 @@ void ShowFreq(int mode) {
       FrequencySprite.unloadFont();
       FrequencySprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
       FrequencySprite.setTextDatum(TL_DATUM);
-      FrequencySprite.loadFont(FONT16);
 
       if (band == BAND_SW && showSWMIBand && !(SSBActive() && frequency_AM >= 10000)) {       // No room next to 14200.0
+        FrequencySprite.loadFont(FONT16);                                                      // Only the SW band label uses it; LW/MW/AIR need no extra table.
         DivdeSWMIBand();
         updateSWMIBand();
+        FrequencySprite.unloadFont();
       }
 
-      FrequencySprite.unloadFont();
       FrequencySprite.pushSprite(46, 46);
 
       static byte layoutold = 255;                                                              // The marks follow the font: another mode, another number of digits
@@ -6093,6 +6094,7 @@ void deepSleep() {
 
 // Slideshow needs heap that the main screen sprites occupy; the popup only uses OneBigLineSprite.
 void ReleaseMainSprites() {
+  DrawLocalPresetName(nullptr, 0);
   FrequencySprite.unloadFont();
   FrequencySprite.deleteSprite();
   RDSSprite.unloadFont();

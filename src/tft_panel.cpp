@@ -17,44 +17,115 @@ struct SharedFont {
 
 static SharedFont shared[6];
 
+static void AttachFont(TFT_eSPI &target, const SharedFont &entry) {
+  target.gFont = entry.metrics;
+  target.gUnicode = entry.unicode;
+  target.gHeight = entry.height;
+  target.gWidth = entry.width;
+  target.gxAdvance = entry.advance;
+  target.gdY = entry.dY;
+  target.gdX = entry.dX;
+  target.gBitmap = entry.bitmap;
+#ifdef FONT_FS_AVAILABLE
+  target.fs_font = false;
+#endif
+  target.fontLoaded = true;                                         // Publish only a complete table.
+}
+
+static uint32_t FontWord(const uint8_t *p) {
+  return uint32_t(pgm_read_byte(p)) << 24 | uint32_t(pgm_read_byte(p + 1)) << 16 |
+         uint32_t(pgm_read_byte(p + 2)) << 8 | uint32_t(pgm_read_byte(p + 3));
+}
+
+static void FreeFont(const SharedFont &entry) {
+  heap_caps_free(entry.unicode);
+  heap_caps_free(entry.height);
+  heap_caps_free(entry.width);
+  heap_caps_free(entry.advance);
+  heap_caps_free(entry.dY);
+  heap_caps_free(entry.dX);
+  heap_caps_free(entry.bitmap);
+}
+
+static void FontAllocationFailed(uint32_t count) {
+  static bool reported = false;
+  static unsigned long lastReport = 0;
+  if (reported && millis() - lastReport < 5000) return;
+  reported = true;
+  lastReport = millis();
+  Serial.printf("[font] allocation failed glyphs=%lu free8=%u largest8=%u; using built-in font\n",
+                (unsigned long)count, (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+}
+
 void LoadSharedFont(TFT_eSPI &target, const uint8_t *font) {
   if (font == nullptr) return;
+  if (target.fontLoaded && target.gFont.gArray == font) return;
   if (target.fontLoaded) UnloadSharedFont(target);
 
   SharedFont *slot = nullptr;
   for (SharedFont &entry : shared) {
     if (entry.users && entry.font == font) {
-      target.gFont = entry.metrics;
-      target.gUnicode = entry.unicode;
-      target.gHeight = entry.height;
-      target.gWidth = entry.width;
-      target.gxAdvance = entry.advance;
-      target.gdY = entry.dY;
-      target.gdX = entry.dX;
-      target.gBitmap = entry.bitmap;
-      target.fontLoaded = true;
-#ifdef FONT_FS_AVAILABLE
-      target.fs_font = false;                                       // It starts as true and only loadFont() clears it
-#endif
+      AttachFont(target, entry);
       entry.users++;
       return;
     }
     if (!entry.users) slot = &entry;
   }
 
-  // The library does not check if it gets its memory. A text in the small built-in font is better than a restart
-  uint32_t count = font[2] << 8 | font[3];
-  if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < count * 4 || heap_caps_get_free_size(MALLOC_CAP_8BIT) < count * 12 + 512) return;
-
-  target.loadFont(font);
-  // The places of the bitmaps are whole words, so they can live in the memory that only takes those (see rft.cpp)
-  uint32_t *places = target.gBitmap ? (uint32_t *)heap_caps_malloc(count * 4, MALLOC_CAP_EXEC | MALLOC_CAP_32BIT) : nullptr;
-  if (places) {
-    for (uint32_t i = 0; i < count; i++) places[i] = target.gBitmap[i];
-    free(target.gBitmap);
-    target.gBitmap = places;
+  // TFT_eSPI::loadMetrics() dereferences all seven malloc results without checking.
+  // Free/large-block estimates cannot reserve memory against Wi-Fi allocations or
+  // fragmentation. Load our compiled VLW arrays here and check the actual pointers.
+  const uint32_t count = FontWord(font);
+  if (!count || count > UINT16_MAX) return;
+  SharedFont fresh{};
+  fresh.font = font;
+  fresh.users = 1;
+  // These offsets are only accessed as whole words. Use IRAM first, avoiding the
+  // temporary 8-bit allocation that the old load-then-relocate path required.
+  fresh.bitmap = (uint32_t *)heap_caps_malloc(count * 4, MALLOC_CAP_EXEC | MALLOC_CAP_32BIT);
+  if (!fresh.bitmap) fresh.bitmap = (uint32_t *)heap_caps_malloc(count * 4, MALLOC_CAP_8BIT);
+  fresh.unicode = (uint16_t *)heap_caps_malloc(count * 2, MALLOC_CAP_8BIT);
+  fresh.height = (uint8_t *)heap_caps_malloc(count, MALLOC_CAP_8BIT);
+  fresh.width = (uint8_t *)heap_caps_malloc(count, MALLOC_CAP_8BIT);
+  fresh.advance = (uint8_t *)heap_caps_malloc(count, MALLOC_CAP_8BIT);
+  fresh.dY = (int16_t *)heap_caps_malloc(count * 2, MALLOC_CAP_8BIT);
+  fresh.dX = (int8_t *)heap_caps_malloc(count, MALLOC_CAP_8BIT);
+  if (!fresh.bitmap || !fresh.unicode || !fresh.height || !fresh.width || !fresh.advance || !fresh.dY || !fresh.dX) {
+    FreeFont(fresh);
+    FontAllocationFailed(count);
+    return;                                                        // fontLoaded stays false: built-in text fallback.
   }
-  if (slot) *slot = {font, 1, target.gFont, target.gUnicode, target.gHeight, target.gWidth, target.gxAdvance, target.gdY, target.gdX, target.gBitmap};
+
+  auto &metrics = fresh.metrics;
+  metrics.gArray = font;
+  metrics.gCount = count;
+  metrics.ascent = FontWord(font + 16);
+  metrics.descent = FontWord(font + 20);
+  metrics.maxAscent = metrics.ascent;
+  metrics.maxDescent = metrics.descent;
+  uint32_t bitmap = 24 + count * 28;
+  for (uint32_t i = 0; i < count; ++i) {
+    const uint8_t *glyph = font + 24 + i * 28;
+    fresh.unicode[i] = FontWord(glyph);
+    fresh.height[i] = FontWord(glyph + 4);
+    fresh.width[i] = FontWord(glyph + 8);
+    fresh.advance[i] = FontWord(glyph + 12);
+    fresh.dY[i] = FontWord(glyph + 16);
+    fresh.dX[i] = FontWord(glyph + 20);
+    // Match TFT_eSPI's descent/space metrics, including its excluded code points.
+    const int descent = int(fresh.height[i]) - fresh.dY[i];
+    const uint16_t code = fresh.unicode[i];
+    if (descent > metrics.maxDescent && ((code > 0x20 && code < 0xA0 && code != 0x7F) || code > 0xFF))
+      metrics.maxDescent = descent;
+    fresh.bitmap[i] = bitmap;
+    bitmap += uint32_t(fresh.width[i]) * fresh.height[i];
+    yield();
+  }
+  metrics.yAdvance = metrics.maxAscent + metrics.maxDescent;
+  metrics.spaceWidth = (metrics.ascent + metrics.descent) * 2 / 7;
+  if (slot) *slot = fresh;
+  AttachFont(target, fresh);
 }
 
 void UnloadSharedFont(TFT_eSPI &target) {
