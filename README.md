@@ -10,6 +10,12 @@ The version in the repository is an ongoing development. It could and will conta
 Advanced Tuner software for NXP TEF668x tuners with ESP32 board\
 More information: https://www.pe5pvb.nl/tef6686/
 
+## USB 广播音频接收工具
+
+本项目提供 `tools/dp666_usb.py`，可将运行 SuperOmega 集成固件的收音机音频通过 USB 传到电脑播放。
+依赖安装、设备要求、运行命令和日志解释见 [USB 音频使用说明](docs/usb-audio.md)。
+当前 `feature/slim` 分支移入的是电脑端工具；配套固件实现在 `feature/superomega-integration` 分支。
+
 ## Wiki
 - [About the software & features](https://github.com/PE5PVB/TEF6686_ESP32/wiki)
 - [Getting started](https://github.com/PE5PVB/TEF6686_ESP32/wiki#getting-started)

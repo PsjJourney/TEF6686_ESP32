@@ -1,0 +1,4 @@
+# Host-side USB receiver; firmware builds do not need these packages.
+pyserial
+numpy
+sounddevice
