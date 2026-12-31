@@ -33,6 +33,21 @@ bash build_flash.sh dp666 /dev/cu.usbserial-1420 --monitor
 启动日志包含 `[build] SuperOmega integration upstream=2e84484 built=...`，用于核对实际运行的固件。
 首次安装前应保留设备完整 Flash 备份；`.flash-backups/` 不入 Git，备份含 Wi-Fi 等私人设置。
 
+已运行本分支固件后，日常升级默认通过 USB 更新应用，正常开机即可，无须按 BOOT：
+
+```sh
+python3 tools/build.py dp666
+~/.platformio/penv/bin/python tools/dp666.py maj-essai /dev/cu.usbserial-1420 --env dp666
+~/.platformio/penv/bin/python tools/dp666.py maj /dev/cu.usbserial-1420 --env dp666 --backup .flash-backups/superomega-before/flash-4mb.bin
+```
+
+`maj-essai` 只检查完整传输，不写 Flash，结束后自动重启。`maj` 实际写入并逐块读回比较，
+要求提供完整备份及同名 `.json` 元数据（`mac`、`sha256`），并校验备份与构建分区表一致。
+确认备份属于当前连接的设备；当前固件升级握手不返回设备 MAC，脚本不能自行核对串口设备身份。
+这两个命令默认选择 `dp666`，会打印固件绝对路径和 SHA-256；它们不会自动编译。
+串口保持固件协议的 2 Mbps，但主机按 128 字节分块、间隔 2 ms 发送，避免本次连接中整块发送不完整的问题。
+仅在收到全部块确认和最终完成确认后报告成功；升级结束会自动重启。
+
 ## 使用与验证
 
 菜单的 Audio 项选择 Wi-Fi 后，连接到同一局域网，播放器可打开
@@ -86,3 +101,15 @@ node tools/tests/test_web_presets.cjs
   字体校验通过不等同于屏幕显示验证通过。
 - 启动仍打印 `No core dump partition found`（当前分区表没有 core dump 分区）及一次
   `Preferences ... NOT_FOUND`。它们没有阻止本次启动、Wi-Fi 恢复和台表读取，不应当作上述功能失败的证据。
+
+## USB 免 BOOT 升级实测（2027-01-01）
+
+- 设备正常运行上述固件，通过 `~U` 协议进入升级程序，全程没有按 BOOT，也未发送硬件复位信号。
+- 原来的 4 KB 整包发送在首个数据块连续返回 `T`（接收不完整）；这是 `maj-essai` 测试，未写 Flash。
+  改为 128 字节分块并间隔 2 ms 后，全部 721 个块无重试通过，传输校验耗时 59.1 秒。
+- 随后以 `maj` 实际重刷同一份已验证固件，721 个块全部写入、读回确认，并收到最终 `D` 确认，耗时 77.4 秒。
+  本次实测不是上游描述的约 40 秒；分块发送是此串口连接成功完成升级所用的配置。
+- 固件自动重启，串口构建标识正确、Wi-Fi 恢复并连接、崩溃计数为 0。
+  升级前后的 99 个台位全部字段逐项一致，当前频率、台名、台位、音量、主题和调谐模式均未变化。
+- 主机升级脚本新增 4 项回归测试通过，覆盖分块发送与首块最后写入、最终确认缺失、
+  失败重试不误报完成，以及备份完整性与分区一致性。

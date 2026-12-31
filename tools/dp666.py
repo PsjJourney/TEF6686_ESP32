@@ -7,9 +7,12 @@
     ... COM5 reprise                       apres un essai rate, sans rallumer la radio
     python tools/dp666.py maj COM5         nouveau firmware SANS le bouton BOOT, radio allumee normalement
     python tools/dp666.py maj-essai COM5   la meme chose a blanc : verifie la liaison, n'ecrit rien
+    python tools/dp666.py maj PORT --env dp666 --backup PATH.bin
+        PATH.json must contain the backup's mac and sha256. maj-essai needs no backup.
     python tools/dp666.py test             verifie les controles, sans radio
 """
 import hashlib
+import argparse
 import json
 import struct
 import sys
@@ -173,42 +176,74 @@ def sectors(data):
             for i in range(len(data) // 4096)]
 
 
-def update(port, check):
+def update_backup(image, table_file):
+    """Validate an explicit full backup and the layout before an app-only update."""
+    from flash_layout import parse_table
+    image = Path(image)
+    data = image.read_bytes()
+    meta = json.loads(image.with_suffix(".json").read_text())
+    if not meta.get("mac") or hashlib.sha256(data).hexdigest() != meta.get("sha256"):
+        raise ValueError("Backup metadata or SHA-256 does not match")
+    if problem := check_image(data):
+        raise ValueError(problem)
+    if parse_table(data[0x8000:0x9000]) != parse_table(Path(table_file).read_bytes()):
+        raise ValueError("Partition layout differs; USB update cannot migrate partitions")
+    print(f"Verified backup: {image} (device {meta['mac']})", flush=True)
+
+
+def update(port, check, firmware=None):
     """Met a jour sans le bouton BOOT : le firmware en place ecrit le nouveau."""
     import serial
-    data = (BUILD / "firmware.bin").read_bytes()
+    firmware = Path(firmware) if firmware else BUILD / "firmware.bin"
+    data = firmware.read_bytes()
     if problem := check_firmware(data):
         raise SystemExit(f"Refuse : {problem}.")
     parts = sectors(data)
+    print(f"Firmware: {firmware}\nBytes: {len(data)} SHA256: {hashlib.sha256(data).hexdigest()}", flush=True)
     s = serial.Serial()
     s.port, s.baudrate, s.timeout = port, 115200, 0.5
     s.dtr = s.rts = False                                    # sinon l'ESP32 redemarre
-    s.open()
-    answer, end = b"", time.time() + 12
-    s.write(f"\n~U{len(parts)},{int(check)}\n".encode())
-    while b"~U ok" not in answer:
-        answer = (answer + s.read(500))[-500:]
-        if b"~U no" in answer or time.time() > end:
-            raise SystemExit("La radio refuse la mise a jour sans bouton. Rien n'a ete modifie.")
-    time.sleep(0.4)
-    s.baudrate = 2000000
-    s.reset_input_buffer()
-    start = time.time()
-    # Le premier morceau en dernier : tant qu'il n'est pas change, rien ne semble fini
-    for i in list(range(1, len(parts))) + [0]:
-        for _ in range(8):
-            s.write(parts[i])
-            s.timeout = 3
-            answer = s.read(1)
-            if answer == b"K":
-                break
-            time.sleep(0.05)
-            s.reset_input_buffer()
-        else:
-            raise SystemExit(f"Arret au morceau {i} ({answer}). " + ("Rien n'a ete ecrit." if check else "Laisse la radio allumee et relance, ou passe par BOOT."))
-    s.write(b"\x5A")
-    print("Fin :", s.read(1) == b"D", f"  {len(parts)} morceaux en {time.time() - start:.0f} s", "a blanc, rien d'ecrit" if check else "ecrits et relus")
-    s.close()
+    s.write_timeout = 5
+    try:
+        s.open()
+        answer, end = b"", time.monotonic() + 12
+        s.write(f"\n~U{len(parts)},{int(check)}\n".encode())
+        while b"~U ok" not in answer:
+            answer = (answer + s.read(500))[-500:]
+            if b"~U no" in answer or time.monotonic() > end:
+                raise SystemExit("La radio refuse la mise a jour sans bouton. Rien n'a ete modifie.")
+        print("USB updater ready; no BOOT/reset signals sent", flush=True)
+        time.sleep(0.4)
+        s.baudrate = 2000000
+        s.reset_input_buffer()
+        start = time.monotonic()
+        # Le premier morceau en dernier : tant qu'il n'est pas change, rien ne semble fini
+        for done, i in enumerate(list(range(1, len(parts))) + [0], 1):
+            for attempt in range(8):
+                # The updater polls the UART FIFO with interrupts disabled. Pace
+                # USB bridge bursts so a complete 4 KB frame does not overrun it.
+                for offset in range(0, len(parts[i]), 128):
+                    s.write(parts[i][offset:offset + 128])
+                    s.flush()
+                    time.sleep(0.002)
+                s.timeout = 3
+                answer = s.read(1)
+                if answer == b"K":
+                    break
+                print(f"Sector {i}: retry {attempt + 1}/8, reply={answer!r}", flush=True)
+                time.sleep(0.05)
+                s.reset_input_buffer()
+            else:
+                raise SystemExit(f"Arret au morceau {i} ({answer}). " + ("Rien n'a ete ecrit." if check else "Laisse la radio allumee et relance, ou passe par BOOT."))
+            if done % 64 == 0 or done == len(parts):
+                print(f"{done}/{len(parts)} sectors acknowledged", flush=True)
+        s.write(b"\x5A")
+        if s.read(1) != b"D":
+            raise SystemExit("Final completion acknowledgement missing; update NOT confirmed")
+        print(f"Complete: {len(parts)} sectors in {time.monotonic() - start:.1f}s; " +
+              ("check only, nothing written" if check else "written and read back"), flush=True)
+    finally:
+        s.close()
 
 
 def restore(radio):
@@ -245,10 +280,22 @@ if __name__ == "__main__":
     todo = {"sauver": [save], "flasher": [flash], "tout": [save, flash], "restaurer": [restore]}
     if sys.argv[1:] == ["test"]:
         test()
-    elif len(sys.argv) == 3 and sys.argv[1] in ("maj", "maj-essai"):
-        if not any(find_save(json.loads(p.read_text())["mac"]) for p in SAVES.glob("*.json")):
-            raise SystemExit("Refuse : pas de sauvegarde valide. Lance d'abord : sauver")
-        update(sys.argv[2], sys.argv[1] == "maj-essai")
+    elif len(sys.argv) >= 3 and sys.argv[1] in ("maj", "maj-essai"):
+        parser = argparse.ArgumentParser(description="USB firmware update without BOOT")
+        parser.add_argument("command", choices=("maj", "maj-essai"))
+        parser.add_argument("port")
+        parser.add_argument("--env", choices=("dp666", "esp32"), default="dp666")
+        parser.add_argument("--backup", type=Path, help="Full 4 MB backup with matching .json metadata")
+        args = parser.parse_args()
+        build = ROOT / ".pio" / "build" / args.env
+        if args.command == "maj":
+            if args.backup is None:
+                parser.error("maj requires --backup PATH.bin; use maj-essai for a check without writes")
+            try:
+                update_backup(args.backup, build / "partitions.bin")
+            except (OSError, ValueError, KeyError) as error:
+                raise SystemExit(f"Backup/layout check failed: {error}")
+        update(args.port, args.command == "maj-essai", build / "firmware.bin")
     elif len(sys.argv) in (3, 4) and sys.argv[1] in todo:
         radio = Radio(sys.argv[2], sys.argv[3:] == ["reprise"])
         for step in todo[sys.argv[1]]:
