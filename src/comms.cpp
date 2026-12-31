@@ -323,6 +323,19 @@ void Communication() {
 
     if (!RDSSPYUSB && !XDRGTKUSB && Serial.available()) {
       String data_str = Serial.readStringUntil('\n');
+      if (data_str.startsWith("@RF ")) {
+        extern void LiveStatus(bool);
+        data_str.trim();
+        LiveStatus(data_str == "@RF IQ");
+        return;
+      }
+      if (data_str.startsWith("@DBR ")) { extern void DbrCommand(String); DbrCommand(data_str); return; }
+      if (data_str.startsWith("@PI ")) {
+        extern void PiCommand(const String &);
+        data_str.trim();
+        PiCommand(data_str);
+        return;
+      }
       if (data_str.indexOf("?F") != -1 || data_str.indexOf("*F") != -1) {
         RDSSPYUSB = true;
         RDSSPYTCP = false;

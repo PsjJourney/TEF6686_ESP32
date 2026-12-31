@@ -243,8 +243,16 @@ uint16_t TEF6686::TestAF() {
 static byte tunerVersion = 0;             // 102 or 205, the patch that belongs to the tuner
 static float carrierNoise = 0;            // Measured carrier to noise ratio, see MeasureStrength()
 static byte carrierReads = 0;             // Groups of reads since tuning
+static int scaTrimDb=0;
 static byte patchVariant = PATCH_NORMAL;  // The patch that the tuner runs
 static bool patchShared = false;          // That patch holds AM, SSB and NFM, but not FM
+static bool liveLoaded;
+static uint32_t liveGeneration;
+uint32_t LiveGeneration() { return liveGeneration; }
+bool LiveSsbPatch() { return patchVariant & PATCH_SSB; }
+static int32_t liveCenterHz;
+int32_t LiveCenterHz() { return liveCenterHz; }
+bool LiveVariant(bool nfm) { return liveLoaded && patchShared && (tunerVersion == 102 || tunerVersion == 205) && (patchVariant & PATCH_LIVE) && bool(patchVariant & PATCH_NFM) == nfm; }
 static uint16_t tunedAM = 0;              // Last AM tune command, 0 when the tuner is not in AM
 static uint16_t fmRecord[2];              // The width (kHz) the two spare FM filter records hold, see setFMBandw()
 static byte fmRecordLast = 0;
@@ -340,8 +348,12 @@ static uint16_t FadeSpeed() {
 // The air band and SSB need their own patch, and the tuner only takes a patch after a reset. The sketch
 // sends its settings again afterwards.
 static void UsePatch(byte variant, bool fm = false) {
+  if ((tunerVersion == 102 || tunerVersion == 205) && !fm && !(variant & PATCH_POLAR)) variant |= PATCH_LIVE;
   if (patchVariant == variant && !(fm && patchShared)) return;
-  if (patchShared && !fm && (patchVariant & PATCH_AIR) == (variant & PATCH_AIR)) {
+  // V205 uses different spare instruction ranges in the SSB and AM layouts.
+  const byte layout = PATCH_AIR | PATCH_LIVE | ((variant & PATCH_LIVE) ? PATCH_NFM : 0)
+                    | (tunerVersion == 205 ? PATCH_SSB : 0);
+  if (patchShared && !fm && (patchVariant & layout) == (variant & layout)) {
     Tuner_Patch_Mode(tunerVersion, variant);
     if (!(variant & PATCH_SSB)) devTEF_Radio_Set_Highcut_Min_AM(0, 7000);                         // Was the bandwidth of SSB
     patchVariant = variant;
@@ -354,29 +366,33 @@ static void UsePatch(byte variant, bool fm = false) {
   devTEF_Audio_Set_Mute(1);
   Data_Accelerator = true;
   OwnFiltersGone();
+  ++liveGeneration;  // Never restore a capture slot into a replacement patch.
+  liveLoaded = false;
   bool ok = Tuner_Patch(tunerVersion, variant, true);
   delay(5);
   if (!ok || !StartClock(true)) {                                                                 // Once more, with all the time it can need
     Data_Accelerator = fast;
-    Tuner_Patch(tunerVersion, variant);
+    ok = Tuner_Patch(tunerVersion, variant);
     delay(50);
-    StartClock();
+    ok = StartClock() && ok;
     Data_Accelerator = true;
   }
   Tuner_Init(tuner_init_tab);
   SetKHz(0, true);
   devTEF_Audio_Set_Mute(1);
+  scaTrimDb=0;
   patchVariant = variant;
-  patchShared = variant != PATCH_NORMAL && variant != PATCH_POLAR;
+  patchShared = variant != PATCH_NORMAL && variant != PATCH_POLAR && variant != PATCH_SCA;
   rdsRawActive = false;
   if (patchShared) Tuner_Patch_Mode(tunerVersion, variant);
+  liveLoaded = ok && (variant & PATCH_LIVE);
   tunedAM = 0;
   Data_Accelerator = fast;
   Tuner_Unlock();
-  if (variant == PATCH_NORMAL || variant == PATCH_POLAR) {
+  if (variant == PATCH_NORMAL || variant == PATCH_POLAR || variant==PATCH_SCA) {
     devTEF_Set_Cmd(TEF_FM, Cmd_Tune_To, 7, 1, 10000);                                            // The settings need a tuner that runs
     delay(30);                                                                                    // Settings within 10 ms of this are lost
-    Tuner_Deviation_Start(tunerVersion, variant == PATCH_POLAR);
+    if(variant!=PATCH_SCA)Tuner_Deviation_Start(tunerVersion, variant == PATCH_POLAR);
   }
   ApplyTunerSettings();
   for (byte gpio : coax) if (gpio != 255) devTEF_Radio_Set_GPIO(gpio);
@@ -432,6 +448,35 @@ void TEF6686::SetFreq(uint16_t frequency, byte kHz) {
   currentfreq = ((frequency + 5) / 10) * 10;
   currentfreq2 = frequency;
   deviationQuiet = millis() + 150;                                                              // The first window after a tune can hold a jump of the demodulator
+}
+
+bool TEF6686::scaLive(){return patchVariant==PATCH_SCA;}
+bool TEF6686::sca67(bool on){
+  if(!on && !scaLive())return true;
+  if(on)scaError=1;
+  if(tunerVersion!=102 || (on && (mpxmode || patchVariant!=PATCH_NORMAL || currentfreq2<=7400 || currentfreq2>10800)))return false;
+  const uint16_t f=currentfreq2;
+  const byte fine=khz;
+  const bool wasMuted=mute;
+  setMute();
+  Rds2Stop();
+  bool ok=false;
+  if(on){
+    UsePatch(PATCH_SCA,true);
+    SetKHz(fine,true);
+    devTEF_Radio_Tune_To(f);
+    setFMBandw(236);
+    delay(140);
+    ok=Tuner_Deviation_Start(102,false);
+    delay(60);
+    ok=ok && Tuner_SCA_Check(true);
+  }
+  if(!ok){
+    SetFreq(f,fine);
+    delay(70);
+  }
+  if(!wasMuted)setUnMute();
+  return !on || ok;
 }
 
 // The MPX signal for the spectrum view. The tuner is made for an I2C clock of 400 kHz. Faster is only used for these
@@ -528,6 +573,7 @@ void TEF6686::SetFreqAM(uint16_t frequency, bool scan) {
   }
   UsePatch(mode == DEMOD_NFM ? PATCH_NFM : mode == DEMOD_USB || mode == DEMOD_LSB || mode == DEMOD_CW || mode == DEMOD_RTTY || mode == DEMOD_PSK || mode == DEMOD_SAM ? PATCH_SSB : PATCH_NORMAL);
   TuneAM(frequency);
+  liveCenterHz = frequency * 1000L;
 }
 
 // Tune_To with mode 5, which the patch for SSB and NFM adds
@@ -575,6 +621,7 @@ void TEF6686::SetFreqFine(unsigned int frequency, byte hundredths) {
   if (mode == DEMOD_USB) tuned = (station + 3000 - half) / 1000 * 1000;
   if (mode == DEMOD_LSB) tuned = (station - 3000 - half + 999) / 1000 * 1000;
   if (!air) tuned = constrain(tuned, 5000L, FREQ_SW_END * 1000L);
+  liveCenterHz = tuned + half;
   long shift = tuned + half - station;
   if (tunedAM == 0 && mode != DEMOD_NFM) Tuner_Write_Memory(tunerVersion == 102 ? 0x07F3 : 0x17BF, 0);     // No lowest level for the gain control yet
   mirrored = air || tuned >= RF_SPLIT * 1000L;
@@ -610,6 +657,7 @@ void TEF6686::SetFreqAIR(unsigned int frequency, int tens) {
   unsigned long total = (unsigned long)(frequency - part) * 10 + rest;                          // In 100 Hz
   Tuner_Write_Memory(tunerVersion == 102 ? 0x07FA : 0x17BA, total % 100);
   TuneAM(total / 100);
+  liveCenterHz = total * 100;
 }
 
 void TEF6686::setOffset(int8_t offset) {
@@ -851,6 +899,7 @@ static bool monoAsked = false;
 
 // With the patch of polar stereo, that of the decoder when there is no pilot. It is checked every 100 ms
 bool TEF6686::getStereoStatus() {
+  if(patchVariant==PATCH_SCA)return false;
   static unsigned long timer = 0;
   static bool polar = false;
   uint16_t status;
@@ -875,15 +924,28 @@ static float noiseCut = 0;                // How much softer the noise is made i
 static const float NOISE_CUT = 12;
 static const float NR_CUT = 20;                                                                   // With noise reduction on
 
+// Temporary audio output offset only. DSP and saved FM volume stay unchanged.
+static int boundedTrim(int request) {
+  return constrain(request,-18,min(18,24-int(volumeSet)));
+}
+int TEF6686::scaVolume(int delta) {
+  if(!scaLive())return 0;
+  if(delta){
+    scaTrimDb=boundedTrim(scaTrimDb+delta);
+    devTEF_Audio_Set_Volume(volumeSet+scaTrimDb-(int8_t)noiseCut);
+  }
+  return scaTrimDb;
+}
 void TEF6686::setVolume(int8_t volume) {
   volumeSet = volume;
-  devTEF_Audio_Set_Volume(volume - (int8_t)noiseCut);
+  scaTrimDb=scaLive()?boundedTrim(scaTrimDb):0;
+  devTEF_Audio_Set_Volume(volumeSet+scaTrimDb-(int8_t)noiseCut);
 }
 
 static void CutNoise(float cut) {
   bool changed = (int8_t)cut != (int8_t)noiseCut;
   noiseCut = cut;
-  if (changed) devTEF_Audio_Set_Volume(volumeSet - (int8_t)cut);
+  if (changed) devTEF_Audio_Set_Volume(volumeSet + (patchVariant==PATCH_SCA?scaTrimDb:0) - (int8_t)cut);
 }
 
 // The measured carrier to noise ratio in dB, 0 when there is no carrier. A carrier with constant strength, as in
@@ -2105,6 +2167,11 @@ void TEF6686::processRDSGroup(byte showrdserrors) {
             }
 
             if (rds.rdsD == 0x6552) {                                                           // Enhanced RT
+              if (!_hasEnhancedRT || eRTblock != (rds.rdsB & 0x1e) || eRTcoding != bitRead(rds.rdsC, 0)) {
+                ertParts.reset();
+                rds.enhancedRTtext = "";
+                rds.hasEnhancedRT = false;
+              }
               _hasEnhancedRT = true;
               eRTblock = ((rds.rdsB & 0x1F) >> 1) * 2;
               eRTcoding = bitRead(rds.rdsC, 0);                                                 // 0 = UCS-2, 1 = UTF-8
@@ -2257,27 +2324,12 @@ void TEF6686::processRDSGroup(byte showrdserrors) {
 
           // eRT decoding
           if ((!rdsBerrorThreshold && !rdsCerrorThreshold && !rdsDerrorThreshold) && eRTblock == rdsblock && _hasEnhancedRT) {
-            offset = (rds.rdsB & 0x1f) * 4;
-            eRT_buffer[offset + 0] = rds.rdsC >> 8;
-            eRT_buffer[offset + 1] = rds.rdsC & 0xff;
-            eRT_buffer[offset + 2] = rds.rdsD >> 8;
-            eRT_buffer[offset + 3] = rds.rdsD & 0xff;
-            eRT_buffer[127] = '\0';
-
-            byte endmarkereRT = 127;
-            bool foundendmarker = false;
-            for (byte i = 0; i < endmarkereRT; i++) {
-              if (eRT_buffer[i] == 0x0d) {
-                foundendmarker = true;
-                endmarkereRT = i;
-                break;
-              }
-            }
-
-            if (offset == 0 || foundendmarker) {
-              if (eRTcoding) rds.enhancedRTtext = eRT_buffer; else rds.enhancedRTtext = ucs2ToUtf8(eRT_buffer, sizeof(eRT_buffer));
-              rds.enhancedRTtext = trimTrailingSpaces(rds.enhancedRTtext);
-              if (rds.enhancedRTtext.length() > 0) rds.hasEnhancedRT = true;
+            const int n = ertParts.push(rds.rdsB & 31, rds.rdsC, rds.rdsD, eRTcoding);
+            if (n >= 0) {
+              const char *msg = ertParts.text();
+              String text = eRTcoding ? String(msg) : ucs2ToUtf8(msg, n);
+              rds.enhancedRTtext = trimTrailingSpaces(text);
+              rds.hasEnhancedRT = rds.enhancedRTtext.length() != 0;
             }
           }
 
@@ -2655,8 +2707,7 @@ void TEF6686::clearRDS (bool fullsearchrds) {
   for (i = 0; i < 64; i++) rt_buffer[i] = 0x20;
   rt_buffer[64] = 0;
 
-  for (i = 0; i < 128; i++) eRT_buffer[i] = 0x20;
-  eRT_buffer[128] = '\0';
+  ertParts.reset();
 
   for (i = 0; i < 32; i++) {
     rt_buffer32[i] = 0x20;

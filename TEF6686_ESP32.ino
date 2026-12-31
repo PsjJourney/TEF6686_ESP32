@@ -1,3 +1,4 @@
+#include "src/SignalScale.h"
 #include "soc/soc.h"
 #include "soc/rtc_cntl_reg.h"
 #include <WiFiClient.h>
@@ -35,6 +36,7 @@ using fs::FS;
 #include "src/splash.h"
 #include "src/audiocues.h"
 #include "src/spectrum.h"
+#include "src/LiveEncoder.h"
 #include "src/slideshow.h"
 #include "src/theme_editor.h"
 #include "src/webscan.h"
@@ -324,6 +326,7 @@ int SquelchShow;
 volatile int rotary;                        // Written by the encoder interrupt handler
 volatile int rotaryclicks;                   // Clicks since rotary was last handled, below 0 is the same way as rotary -1
 volatile int rotarycounter;
+static volatile LiveRF::EncoderMotion encoderMotion;
 int rssi;
 int rssiold = 200;
 int SecondaryColor;
@@ -838,7 +841,7 @@ void setup() {
   tft.setSwapBytes(true);
   tft.fillScreen(BackgroundColor);
 
-  SPIFFS.begin(true);
+  SPIFFS.begin(false);  // Never erase the logbook or imported logos on a mount error.
 
   RestoreMainSprites();
 
@@ -1519,7 +1522,7 @@ void loop() {
         if (FMTuned()) {
           radio.getStatus(SStatus, USN, WAM, OStatus, BW, MStatus, CN);
         } else {
-          radio.getStatusAM(SStatus, USN, WAM, OStatus, BW, MStatus, CN);
+          if (radio.getStatusAM(SStatus, USN, WAM, OStatus, BW, MStatus, CN)) LiveSignalSample(SStatus);
         }
       }
       if (!BWtune && !freqkeypadtune && !freqBandPicker && !menu) {
@@ -1533,7 +1536,7 @@ void loop() {
       if (FMTuned()) {
         radio.getStatus(SStatus, USN, WAM, OStatus, BW, MStatus, CN);
       } else {
-        radio.getStatusAM(SStatus, USN, WAM, OStatus, BW, MStatus, CN);
+        if (radio.getStatusAM(SStatus, USN, WAM, OStatus, BW, MStatus, CN)) LiveSignalSample(SStatus);
       }
     }
     if (!BWtune && !freqkeypadtune && !freqBandPicker && !menu) {
@@ -1546,7 +1549,7 @@ void loop() {
   }
   }
 
-  LogoTick();
+  if (!SpectrumLive()) LogoTick();
   if (SpectrumLoopEnd()) return;                                                                // The spectrum view handles its own keys
   if (keylock) KeyLockInput();                                                                  // Swallows every local input but MODE + BAND
   RotaryTune();
@@ -1652,6 +1655,8 @@ void loop() {
     }
   }
 
+  if (spectrumvisible) return; // MODE + BW consumed both buttons. Do not process BW again.
+
   if (ReadButton(BWBUTTON) == LOW && freqkeypadtune && !screensavertriggered && !batteryWarningActive) {
     tottimer = millis();
     FreqInputBackspace();
@@ -1703,7 +1708,7 @@ void loop() {
 void GetData() {
   if (!afscreen && !rdsstatscreen) ShowSignalLevel();
   RotaryTune();
-  if (!BWtune && !freqkeypadtune && !freqBandPicker && !menu && !rdsstatscreen && !TextShown()) showPS();    // CW has its text there
+  if (!BWtune && !freqkeypadtune && !freqBandPicker && !menu && !rdsstatscreen && !TextShown() && !SpectrumLive()) showPS();    // CW has its text there
 
   if (band < BAND_GAP && !BWtune && !freqkeypadtune && !freqBandPicker && !menu) {
     if (advancedRDS && !afscreen && !rdsstatscreen && !screenmute) ShowAdvancedRDS();
@@ -2121,6 +2126,7 @@ void ToggleSWMIBand(bool frequencyup) {
 }
 
 void SelectBand() {
+  if (!screenmute && SyncLivePalette()) BuildDisplay();
   radio.amOnly = band == BAND_LW || band == BAND_MW;
   CWInvalidate();                                                                               // The names of PS, PI and RT are drawn over its field
   if (afscreen || advancedRDS || rdsstatscreen) {
@@ -2325,7 +2331,7 @@ void doStereoToggle() {
 
 void ModeButtonPress() {
   morseStop();
-  if (menu && IsSetupPage(menupage)) {
+  if (menu && SetupControlsActive()) {
     BackSetupMenu();
     while (ReadButton(MODEBUTTON) == LOW) delay(50);
     delay(100);
@@ -2451,7 +2457,7 @@ void ModeButtonPress() {
 void ShowStepSize() {
   if (FineActive() || AirFineMode()) {                                                          // The digits are one place to the left of the 100 Hz; VHF AM and NFM look the same
     static const byte marks[][5] = {{222, 175, 144, 113, 82}, {225, 202, 179, 156, 123}, {225, 169, 146, 123, 100}, {225, 179, 156, 133, 100}};
-    bool ten = TenHzActive();
+    bool ten = ShowTenHzDigit();
     const byte *x = marks[(ten ? 2 : 0) + (band == BAND_AIR ? 1 : 0)];
     static const uint16_t names[] = {102, 103, 104, 223};                                       // LW, MW, SW, VHF
     int left = 70 + tftTextWidth(textUI(names[band - BAND_LW]), 16) + 3;                        // The marks stay to the right of the band name
@@ -2460,8 +2466,12 @@ void ShowStepSize() {
       int from = max((int)x[i], left);
       int to = max((int)x[i], min(left, 95)) + 15;
       if (i) to = min(to, x[i - 1] - 3);                                                        // And clear of the next mark
-      if (to > from) tft.fillRect(from, 38, to - from, 4, (i ? stepsize == i : ten || AirHundredHz()) ? InsignificantColor : GreyoutColor);
+      const bool selected = i ? stepsize == i :
+          (band == BAND_AIR ? TenHzActive() || AirHundredHz() : stepsize == 0 && (!ten || TenHzActive()));
+      if (to > from) tft.fillRect(from, 38, to - from, 4, selected ? InsignificantColor : GreyoutColor);
     }
+    if (ten && band != BAND_AIR)
+      tft.fillRect(202, 38, 15, 4, stepsize == 0 && !TenHzActive() ? InsignificantColor : GreyoutColor);
     return;
   }
   if (band < BAND_GAP) {
@@ -2578,6 +2588,63 @@ void RoundStep() {
   while (ReadButton(ROTARY_BUTTON) == LOW) delay(50);
 }
 
+// Shared by the manual dial and waterfall. Only a tap back to the
+// standard AM grid rounds the frequency. Holding keeps the exact dial.
+void SelectDialStep(bool restore) {
+  if (keylock || tunemode != TUNE_MAN) return;
+  if ((TEF == 102 || TEF == 205) && (band == BAND_LW || band == BAND_MW || band == BAND_SW)) {
+    const bool sw = band == BAND_SW;
+    const bool ssb = SSBActive();
+    const byte before = stepsize;
+    LiveRF::selectDigit(stepsize, finestep, sw, ssb, restore);
+    const bool snap = !restore && !ssb && stepsize == 0;
+    if (before != stepsize) EEPROM.writeByte(EE_BYTE_STEPSIZE, stepsize);
+    if (snap) {
+      RoundStep();  // Uses the original band grid and commits step + frequency together.
+      AnnounceFreq();
+    } else if (before != stepsize) {
+      EEPROM.commit();
+    }
+    if (!screenmute) {
+      if (ssb || snap) ShowFreq(0);
+      ShowStepSize();
+    }
+    cuePosition(ssb ? (stepsize ? stepsize + 1 : finestep ? 1 : 0) : stepsize,
+                (sw ? 5 : 4) + (ssb ? 1 : 0));
+    return;
+  }
+
+  // Stock FM, AIR and non-LiveRF controls.
+  if ((SSBActive() || band < BAND_GAP || AirFineMode()) && stepsize == 0 && !finestep) {   // SSB: 100 Hz, 10 Hz, 1 kHz and up. FM: default step, 1 kHz, 10 kHz and up. VHF AM and NFM: channel, 100 Hz, 1 kHz and up
+    finestep = true;
+    AirEnterFine();
+  } else {
+    stepsize++;
+    if (finestep) {
+      finestep = false;
+      if (SSBActive()) radio.SetFreqFine(frequency_AM, radio.fine / 10 * 10);
+      else if (band == BAND_AIR && Demod() == DEMOD_AM) AirLeaveFine();                           // Back to whole kHz
+      if (band < BAND_GAP && KHzShown()) radio.SetFreq(band == BAND_FM ? frequency : frequency_OIRT);
+      ShowFreq(0);
+    }
+  }
+  if (band == BAND_SW || band == BAND_AIR || band < BAND_GAP) {
+    if (stepsize > 4) stepsize = 0;
+  } else {
+    if (stepsize > 3) stepsize = 0;
+  }
+
+  if (!screenmute) ShowStepSize();
+  cuePosition(stepsize, (band == BAND_SW || band == BAND_AIR || band < BAND_GAP) ? 5 : 4);
+
+  EEPROM.writeByte(EE_BYTE_STEPSIZE, stepsize);
+  EEPROM.commit();
+  if (stepsize == 0) {                                                                // Also for 10 Hz, which shows a digit more
+    RoundStep();
+    ShowFreq(0);
+  }
+}
+
 void ButtonPress() {
   morseStop();
   if (seek) radio.setUnMute();
@@ -2622,36 +2689,7 @@ void ButtonPress() {
         while (ReadButton(ROTARY_BUTTON) == LOW && counter - counterold <= 1000) counter = millis();
 
         if (counter - counterold < 1000) {
-          if (tunemode == TUNE_MAN) {
-            if ((SSBActive() || band < BAND_GAP || AirFineMode()) && stepsize == 0 && !finestep) {   // SSB: 100 Hz, 10 Hz, 1 kHz and up. FM: default step, 1 kHz, 10 kHz and up. VHF AM and NFM: channel, 100 Hz, 1 kHz and up
-              finestep = true;
-              AirEnterFine();
-            } else {
-              stepsize++;
-              if (finestep) {
-                finestep = false;
-                if (SSBActive()) radio.SetFreqFine(frequency_AM, radio.fine / 10 * 10);
-                else if (band == BAND_AIR && Demod() == DEMOD_AM) AirLeaveFine();                           // Back to whole kHz
-                if (band < BAND_GAP && KHzShown()) radio.SetFreq(band == BAND_FM ? frequency : frequency_OIRT);
-                ShowFreq(0);
-              }
-            }
-            if (band == BAND_SW || band == BAND_AIR || band < BAND_GAP) {
-              if (stepsize > 4) stepsize = 0;
-            } else {
-              if (stepsize > 3) stepsize = 0;
-            }
-
-            if (!screenmute) ShowStepSize();
-            cuePosition(stepsize, (band == BAND_SW || band == BAND_AIR || band < BAND_GAP) ? 5 : 4);
-
-            EEPROM.writeByte(EE_BYTE_STEPSIZE, stepsize);
-            EEPROM.commit();
-            if (stepsize == 0) {                                                                // Also for 10 Hz, which shows a digit more
-              RoundStep();
-              ShowFreq(0);
-            }
-          }
+          if (tunemode == TUNE_MAN) SelectDialStep(counter - counterold >= 500);
         } else {
           if (band < BAND_GAP) {
             switch (addRowToCSV()) {
@@ -3046,14 +3084,9 @@ void DoMemoryPosTune() {
   ShowFreq(0);
 }
 
+// The tuning path has already applied the grid or selected a station.
+// A redraw must never override the physical tuner on a jump across 2 MHz.
 void ShowFreq(int mode) {
-  if (!setupmode) {
-    if (band != BAND_FM && band != BAND_OIRT && band != BAND_AIR) {
-      if (!SSBActive() && freqold < 2000 && frequency_AM >= 2000 && stepsize == 0) if (frequency_AM != FREQ_SW_END && freqold != FREQ_LW_LOW_EDGE_MIN) radio.SetFreqAM(2000);
-      if (!SSBActive() && freqold >= 2000 && frequency_AM < 2000 && stepsize == 0) if (frequency_AM != FREQ_LW_LOW_EDGE_MIN && freqold != FREQ_SW_END) radio.SetFreqAM(1998);
-    }
-  }
-
   if (band > BAND_GAP) {
     switch (band) {
       case BAND_LW: frequency_AM = frequency_LW; break;
@@ -3071,10 +3104,10 @@ void ShowFreq(int mode) {
 
       FrequencySprite.setTextDatum(TR_DATUM);
       FrequencySprite.setTextColor(FreqColor, FreqColorSmooth, false);
-      if (TenHzActive() || (band == BAND_AIR && (FineActive() || AirFineMode()))) {             // More than six digits need a smaller font; VHF AM and NFM have the same
+      if (ShowTenHzDigit() || (band == BAND_AIR && (FineActive() || AirFineMode()))) {             // More than six digits need a smaller font; VHF AM and NFM have the same
         char digits[4];
         snprintf(digits, sizeof(digits), "%02u", radio.fine);
-        if (!TenHzActive()) digits[1] = 0;
+        if (!ShowTenHzDigit()) digits[1] = 0;
         unsigned int shown = frequency_AM;
         if (band == BAND_AIR && Demod() == DEMOD_AM && !AirHundredHz()) {                       // SetFreqAIR() tunes 8 as 8.3 kHz and 17 as 16.7 kHz
           unsigned int part = frequency_AM % FREQ_AIR_CHANNEL;
@@ -3104,7 +3137,7 @@ void ShowFreq(int mode) {
       FrequencySprite.pushSprite(46, 46);
 
       static byte layoutold = 255;                                                              // The marks follow the font: another mode, another number of digits
-      byte layout = (TenHzActive() ? 2 : 0) | (FineActive() || (band == BAND_AIR && AirFineMode()) ? 1 : 0);
+      byte layout = (ShowTenHzDigit() ? 2 : 0) | (FineActive() || (band == BAND_AIR && AirFineMode()) ? 1 : 0);
       if (layout != layoutold) {
         layoutold = layout;
         ShowStepSize();
@@ -3194,7 +3227,7 @@ void ShowFreq(int mode) {
   }
   tuningtimer = millis();
 
-  if (!rdsflagreset && !screenmute && !afscreen && !rdsstatscreen && !TextShown()) {           // CW and RTTY have their text on the radiotext row
+  if (!rdsflagreset && !screenmute && !afscreen && !rdsstatscreen && !TextShown() && !SpectrumLive()) {           // CW and RTTY have their text on the radiotext row
     ShowRDSLogo(false);
     if (!advancedRDS) {
       FullLineSprite.fillSprite(BackgroundColor);
@@ -3210,6 +3243,14 @@ void ShowFreq(int mode) {
     }
     rdsflagreset = true;
   }
+}
+
+const uint8_t *LiveMeterFont() { return FONT16; }
+
+int SignalLevelForDisplay() {
+  if (unit == 1) return ((SStatus * 100) + 10875) / 100;
+  if (unit == 2) return SStatus - 1088;  // dBµV to dBm at 75 ohms, in tenths of a dB.
+  return SStatus;
 }
 
 void ShowSignalLevel() {
@@ -3267,10 +3308,7 @@ void ShowSignalLevel() {
 
     if (!menu) analogWrite(SMETERPIN, smeter);
 
-    int SStatusprint = 0;
-    if (unit == 0) SStatusprint = SStatus;
-    if (unit == 1) SStatusprint = ((SStatus * 100) + 10875) / 100;
-    if (unit == 2) SStatusprint = round((float(SStatus) / 10.0 - 10.0 * log10(75) - 90.0) * 10.0);
+    const int SStatusprint = SignalLevelForDisplay();
 
     static int DisplayedSignalSegments = 0;
 
@@ -3288,13 +3326,8 @@ void ShowSignalLevel() {
                    "." + String(abs(SStatusprint % 10)),
                    285, 102, FreqColor, FreqColorSmooth, BackgroundColor, 28);
 
-        if (band < BAND_GAP || (band == BAND_AIR && radio.demodAIR == DEMOD_WFM)) {
-          DisplayedSignalSegments = constrain(map(SStatus / 10, 0, 70, 0, 100), 0, 87);
-        } else {
-          // S9 is 50 uV (34 dBuV) and an S point is 6 dB, on VHF too: with the table for above 30 MHz (S9 at 14 dBuV) the
-          // noise of this tuner alone reads S6 to S7. A segment is 1 dB and the mark of S9 is at segment 57
-          DisplayedSignalSegments = constrain((SStatus + 230) / 10, 0, 87);
-        }
+        const int signalWidth = sPixels(SStatus);
+        DisplayedSignalSegments = (signalWidth + 1) / 2;
 
         // 87 segments: one colour up to 25 %, a gradient to 60 %, the other colour above
         HSV hsv1 = RGB565toHSV(BarInsignificantColor);
@@ -3322,9 +3355,9 @@ void ShowSignalLevel() {
           }
         }
 
-        int greyStart = 16 + 2 * DisplayedSignalSegments;
-        int greyWidth = 2 * (87 - DisplayedSignalSegments);
-        tft.fillRect(greyStart, 105, greyWidth, 6, GreyoutColor);
+        int greyStart = 16 + signalWidth;
+        int greyWidth = 174 - signalWidth;
+        if (greyWidth) tft.fillRect(greyStart, 105, greyWidth, 6, GreyoutColor);
       }
 
       SStatusold = SStatusprint;
@@ -3498,37 +3531,39 @@ void ShowModLevel() {
   if (attakyVolumeShown != 0) return;                                                           // The volume popup covers the meter
 #endif
   if (showmodulation) {
-    int segments;
-    MStatus = (MStatus > 120) ? 120 : MStatus;
-
-    if (seek || SQ) {
-      MStatus = 0;
+    // FM v2.00: direct modulation (%) from Get_Quality_Status. No deviation conversion.
+    const bool fm = band < BAND_GAP;
+    const int percent = (seek || SQ) ? 0 : min<int>(MStatus,120);
+    const int segments = fm ? FMModCell(percent) : map(percent,0,120,0,86);
+    bool over = percent > 80;
+    if (fm) {
+      // v2.00 response and one-second peak hold, scaled to the v3 LCD width.
+      static int peak = 0, last = -1, lastPeak = -1;
+      static unsigned long peakTime = 0;
+      static unsigned int lastTune = 0;
+      static int lastBand = -1;
+      const unsigned long now = millis();
+      const unsigned int tuned = band == BAND_OIRT ? frequency_OIRT : frequency;
+      const bool reset = lastTune != tuned || lastBand != band || modLevelForceRedraw || seek || SQ;
+      if (reset || segments > peak || now - peakTime >= 1000UL) {
+        peak = segments;
+        peakTime = now;
+      }
+      lastTune = tuned;
+      lastBand = band;
+      if (!modLevelForceRedraw && last == segments && lastPeak == peak) return;
+      last = segments;
+      lastPeak = peak;
+      modLevelForceRedraw = false;
+      const int split = FMModCell(70);
+      const int low = min(segments,split);
+      if (low) tft.fillRect(16,133,2*low,6,ModBarInsignificantColor);
+      if (segments > split) tft.fillRect(16+2*split,133,2*(segments-split),6,ModBarSignificantColor);
+      tft.fillRect(16+2*segments,133,2*(87-segments),6,GreyoutColor);
+      if (peak) tft.fillRect(16+2*peak,133,2,6,peak > FMModCell(80) ? ModBarSignificantColor : PrimaryColor);
+      return;
     }
-
-    // FM shows the peak deviation, 0 - 100 kHz: from the patch, or else from the modulation of the tuner (100 % = 75 kHz),
-    // which only sees L+R. AM shows the modulation, 0 - 120 %
-    bool fm = band < BAND_GAP;
-    uint16_t deviation = 0;
-    static uint16_t lastDeviation = 0;
-    static unsigned long deviationRead = 0;
-    static bool fromPatch = false;
-    if (fm && millis() - deviationRead >= 50) {                                                   // The patch keeps the peak until it is read: windows of 50 ms
-      deviationRead = millis();
-      fromPatch = radio.getDeviation(lastDeviation);
-    }
-    deviation = lastDeviation;
-    if (fm && fromPatch) {
-      // Noise of the demodulator counts as well: about 100 kHz at a C/N of 0, nothing from 24 dB on (measured on V205,
-      // the median of 80 ms windows). Taken off as a power, as noise and programme add up
-      float noise = CN >= 24 ? 0 : 1000 * powf((24 - max((int)CN, 0)) / 24.0f, 0.6f);
-      deviation = CN >= 3 && deviation > noise ? sqrtf((float)deviation * deviation - noise * noise) : 0;   // Under 3 dB it is all noise
-    } else if (fm) {
-      deviation = MStatus * 15 / 2;
-    }
-    if (seek || SQ) deviation = 0;
-    bool over = fm ? deviation > 750 : MStatus > 80;
-    segments = fm ? constrain(map(deviation, 0, 1000, 0, 86), 0, 86) : constrain(map(MStatus, 0, 120, 0, 86), 0, 86);
-
+    // Keep the existing AM response and gradient.
     if (segments < DisplayedSegments && (millis() - ModulationpreviousMillis >= 20)) {
       DisplayedSegments = max(DisplayedSegments - 3, segments);
       ModulationpreviousMillis = millis();
@@ -3563,13 +3598,13 @@ void ShowModLevel() {
     static uint16_t modGradient[87];
     static uint16_t cachedInsigColor = 0;
     static uint16_t cachedSigColor = 0;
-    static bool gradientReady = false, cachedFM = false;
+    static bool gradientReady = false;
 
-    if (!gradientReady || cachedInsigColor != ModBarInsignificantColor || cachedSigColor != ModBarSignificantColor || cachedFM != fm) {
+    if (!gradientReady || cachedInsigColor != ModBarInsignificantColor || cachedSigColor != ModBarSignificantColor) {
       HSV hsv1 = RGB565toHSV(ModBarInsignificantColor);
       HSV hsv2 = RGB565toHSV(ModBarSignificantColor);
-      int gStart = fm ? 86 * 60 / 100 : (86 * 25) / 100;                                       // FM: from 60 to 75 kHz
-      int gEnd = fm ? 86 * 75 / 100 : (86 * 60) / 100;
+      int gStart = (86 * 25) / 100;
+      int gEnd = (86 * 60) / 100;
       for (int i = 0; i < 87; i++) {
         if (i < gStart) {
           modGradient[i] = ModBarInsignificantColor;
@@ -3584,7 +3619,6 @@ void ShowModLevel() {
       }
       cachedInsigColor = ModBarInsignificantColor;
       cachedSigColor = ModBarSignificantColor;
-      cachedFM = fm;
       gradientReady = true;
     }
 
@@ -4195,6 +4229,10 @@ bool TenHzActive() {
   return finestep && stepsize == 0 && tunemode == TUNE_MAN && SSBActive() && !scandxmode;
 }
 
+bool ShowTenHzDigit() {
+  return TenHzActive() || ((TEF == 102 || TEF == 205) && band != BAND_AIR && SSBActive() && radio.fine % 10 != 0);
+}
+
 // VHF: AM and NFM can be tuned in 100 Hz; the AM of LW, MW and SW can not, the tuner has steps of 1 kHz there
 bool AirFineMode() {
   return band == BAND_AIR && (Demod() == DEMOD_AM || Demod() == DEMOD_NFM);
@@ -4210,7 +4248,7 @@ void updateBW() {
       tft.fillRoundRect(248, 36, 69, 18, 2, SecondaryColor);
       tftPrint(ACENTER, "AUTO BW", 282, 38, BackgroundColor, SecondaryColor, 16);
     }
-    radio.setFMABandw();
+    if (!LivePaletteActive()) radio.setFMABandw();
   } else {
     if (!BWtune && !freqkeypadtune && !freqBandPicker && !screenmute && !advancedRDS && !afscreen && !rdsstatscreen) {
       bool demod = band > BAND_GAP;                                                               // The AM bands show the mode here
@@ -4226,7 +4264,7 @@ void updateiMS() {
     if (!screenmute && !advancedRDS && !afscreen && !rdsstatscreen && !BWtune && !freqkeypadtune && !freqBandPicker) {
       uint16_t color = radio.nr ? SecondaryColor : GreyoutColor;
       tft.fillRoundRect(249, 57, 30, 18, 2, color);
-      tftPrint(ACENTER, "NR", 265, 59, BackgroundColor, color, 16);
+      tftPrint(ACENTER, "NR", 265, 59, radio.nr ? BackgroundColor : LiveMutedInk(), color, 16);
     }
   } else if (band > BAND_GAP) {                                                                 // NFM and WFM: nothing there
     if (!screenmute && !advancedRDS && !afscreen && !rdsstatscreen && !BWtune && !freqkeypadtune && !freqBandPicker) tft.fillRect(249, 57, 30, 18, BackgroundColor);
@@ -4277,7 +4315,7 @@ void drawCodetect(bool on) {
     return;
   }
   tft.fillRoundRect(287, 57, 30, 18, 2, on ? SecondaryColor : GreyoutColor);
-  tftPrint(ACENTER, "CO", 301, 59, BackgroundColor, on ? SecondaryColor : GreyoutColor, 16);
+  tftPrint(ACENTER, "CO", 301, 59, on ? BackgroundColor : LiveMutedInk(), on ? SecondaryColor : GreyoutColor, 16);
   codetectShown = on;
 }
 
@@ -4834,18 +4872,18 @@ void ShowTuneMode() {
         if (band == BAND_SW && nowToggleSWMIBand) {
           tftPrint(ACENTER, "AUTO", 22, 60, GreyoutColor, GreyoutColor, 16);
           tft.fillRoundRect(2, 58, 40, 18, 2, GreyoutColor);
-          tftPrint(ACENTER, "BAND", 22, 60, BackgroundColor, GreyoutColor, 16);
+          tftPrint(ACENTER, "BAND", 22, 60, LiveMutedInk(), GreyoutColor, 16);
         } else {
           tftPrint(ACENTER, "BAND", 22, 60, GreyoutColor, GreyoutColor, 16);
           tft.fillRoundRect(2, 58, 40, 18, 2, GreyoutColor);
-          tftPrint(ACENTER, "AUTO", 22, 60, BackgroundColor, GreyoutColor, 16);
+          tftPrint(ACENTER, "AUTO", 22, 60, LiveMutedInk(), GreyoutColor, 16);
         }
 
         tft.fillRoundRect(2, 36, 40, 18, 2, SecondaryColor);
         tftPrint(ACENTER, "MAN", 22, 38, BackgroundColor, SecondaryColor, 16);
 
         tft.fillRoundRect(2, 80, 40, 18, 2, GreyoutColor);
-        tftPrint(ACENTER, "MEM", 22, 82, BackgroundColor, GreyoutColor, 16);
+        tftPrint(ACENTER, "MEM", 22, 82, LiveMutedInk(), GreyoutColor, 16);
         break;
 
       case TUNE_AUTO:
@@ -4853,10 +4891,10 @@ void ShowTuneMode() {
         tftPrint(ACENTER, "AUTO", 22, 60, BackgroundColor, SecondaryColor, 16);
 
         tft.fillRoundRect(2, 36, 40, 18, 2, GreyoutColor);
-        tftPrint(ACENTER, "MAN", 22, 38, BackgroundColor, GreyoutColor, 16);
+        tftPrint(ACENTER, "MAN", 22, 38, LiveMutedInk(), GreyoutColor, 16);
 
         tft.fillRoundRect(2, 80, 40, 18, 2, GreyoutColor);
-        tftPrint(ACENTER, "MEM", 22, 82, BackgroundColor, GreyoutColor, 16);
+        tftPrint(ACENTER, "MEM", 22, 82, LiveMutedInk(), GreyoutColor, 16);
         break;
 
       case TUNE_MEM:
@@ -4864,16 +4902,16 @@ void ShowTuneMode() {
           tftPrint(ACENTER, "AUTO", 22, 60, GreyoutColor, GreyoutColor, 16);
 
           tft.fillRoundRect(2, 58, 40, 18, 2, GreyoutColor);
-          tftPrint(ACENTER, "BAND", 22, 60, BackgroundColor, GreyoutColor, 16);
+          tftPrint(ACENTER, "BAND", 22, 60, LiveMutedInk(), GreyoutColor, 16);
         } else {
-          tftPrint(ACENTER, "BAND", 22, 60, BackgroundColor, GreyoutColor, 16);
+          tftPrint(ACENTER, "BAND", 22, 60, LiveMutedInk(), GreyoutColor, 16);
 
           tft.fillRoundRect(2, 58, 40, 18, 2, GreyoutColor);
-          tftPrint(ACENTER, "AUTO", 22, 60, BackgroundColor, GreyoutColor, 16);
+          tftPrint(ACENTER, "AUTO", 22, 60, LiveMutedInk(), GreyoutColor, 16);
         }
 
         tft.fillRoundRect(2, 36, 40, 18, 2, GreyoutColor);
-        tftPrint(ACENTER, "MAN", 22, 38, BackgroundColor, GreyoutColor, 16);
+        tftPrint(ACENTER, "MAN", 22, 38, LiveMutedInk(), GreyoutColor, 16);
 
         if (memorystore) {
           tft.fillRoundRect(2, 80, 40, 18, 2, SignificantColor);
@@ -4889,10 +4927,10 @@ void ShowTuneMode() {
         tftPrint(ACENTER, "BAND", 22, 60, BackgroundColor, SecondaryColor, 16);
 
         tft.fillRoundRect(2, 36, 40, 18, 2, GreyoutColor);
-        tftPrint(ACENTER, "MAN", 22, 38, BackgroundColor, GreyoutColor, 16);
+        tftPrint(ACENTER, "MAN", 22, 38, LiveMutedInk(), GreyoutColor, 16);
 
         tft.fillRoundRect(2, 80, 40, 18, 2, GreyoutColor);
-        tftPrint(ACENTER, "MEM", 22, 82, BackgroundColor, GreyoutColor, 16);
+        tftPrint(ACENTER, "MEM", 22, 82, LiveMutedInk(), GreyoutColor, 16);
         break;
     }
   }
@@ -5506,6 +5544,7 @@ void SetTunerPatch() {
 }
 
 static void RotaryClick(int direction) {
+  encoderMotion.push(-direction, millis(), rotary == 0);                                       // Positive turns raise the dial
   rotaryclicks = direction + (rotary ? rotaryclicks : 0);                                      // Starts again when the last one was handled
   rotary = direction;
 }
@@ -5515,14 +5554,69 @@ static bool RotaryTunes() {
   return !(tunemode != TUNE_MAN || keylock || spectrumvisible || menu || BWtune || freqkeypadtune || freqBandPicker || afscreen || rdsstatscreen || scandxmode || batteryWarningActive || (screensavertriggered && !touchrotating));
 }
 
+// Called by the main dial and by Poll() on the expanded live waterfall.
+// Consume the batch before any display or I2C work, so new clicks remain pending.
+bool LiveEncoderTune(bool expanded) {
+  const bool sw = band == BAND_SW;
+  if ((!sw && band != BAND_LW && band != BAND_MW) || seek || XDRScan) return false;
+  noInterrupts();
+  LiveRF::EncoderTurn turn = encoderMotion.take();
+  rotary = 0;
+  interrupts();
+  if (keylock) return true;
+  if (expanded && tunemode != TUNE_MAN) {
+    tunemode = TUNE_MAN;
+    ShowTuneMode();
+  }
+  tottimer = millis();
+  if (screensaverset > 0 && !screensavertriggered) screensavertimer = tottimer;
+  morseStop();
+
+  const int low = sw ? SWLowEdgeSet : band == BAND_MW ? MWLowEdgeSet : LWLowEdgeSet;
+  const int high = sw ? SWHighEdgeSet : band == BAND_MW ? MWHighEdgeSet : LWHighEdgeSet;
+  bool wrapped = false;
+  if (FineActive() && stepsize == 0) {
+    const int base = TenHzActive() ? 1 : 10;
+    const int ticks = turn.fineTicks(sw, base);
+    if (!ticks) return true;
+    const int dial = LiveRF::moveFine(frequency_AM * 100 + radio.fine, low * 100, high * 100, ticks, base, wrapped);
+    frequency_AM = dial / 100;
+    radio.SetFreqFine(frequency_AM, dial % 100);
+  } else {
+    const int steps = turn.coarseSteps(sw, stepsize != 0);
+    if (!steps) return true;
+    aftest = true;
+    aftimer = millis();
+    const int manual = stepsize == 1 ? 1 : stepsize == 2 ? 10 : stepsize == 3 ? 100 : stepsize == 4 ? 1000 : 0;
+    frequency_AM = LiveRF::moveAM(frequency_AM, low, high, steps, manual, MWHighEdgeSet,
+                                  lwmwstepsize ? FREQ_MW_STEP_10K : FREQ_MW_STEP_9K, FREQ_SW_STEP_5K, wrapped);
+    if (manual && (TEF == 102 || TEF == 205) && SSBActive())
+      radio.SetFreqFine(frequency_AM, LiveRF::keepFraction(radio.fine, frequency_AM, high, wrapped));
+    else radio.SetFreqAM(frequency_AM);
+    radio.clearRDS(fullsearchrds);
+    RDSSpyReset();
+  }
+  if (wrapped && audiofeedback) EdgeBeeper();
+  if (sw) frequency_SW = frequency_AM;
+  else if (band == BAND_MW) frequency_MW = frequency_AM;
+  else frequency_LW = frequency_AM;
+  if (expanded && sw) DivdeSWMIBand();
+  AnnounceFreq();
+  memtune = false;
+  ShowFreq(0);
+  store = true;
+  return true;
+}
+
 // Tunes over all clicks at once and shows the frequency once, so fast turning loses nothing. It is
 // called between the slow parts of the loop too. What else the knob does is handled at the end of the loop
-void RotaryTune() {
+static void RotaryTuneImpl(bool updateDisplay) {
   if (rotary == 0) {
     if (millis() - rotarytimer >= 15) rotarycounter = 0;                                        // The double step is over, also for other ways to tune
     return;
   }
   if (!RotaryTunes()) return;
+  if (LiveEncoderTune(false)) return;
   noInterrupts();
   int clicks = rotaryclicks;
   rotary = 0;
@@ -5534,9 +5628,10 @@ void RotaryTune() {
   if (clicks == 0) return;
   AnnounceFreq();
   memtune = false;
-  ShowFreq(0);
+  if (updateDisplay) ShowFreq(0);
   store = true;
 }
+void RotaryTune() { RotaryTuneImpl(true); }
 
 void read_encoder() {
   if ((!digitalRead(ROTARY_PIN_A) || !digitalRead(ROTARY_PIN_B)) && millis() - rotarytimer >= 15) rotarycounter = 0;   // More than 2 = fast, double steps
@@ -6370,13 +6465,13 @@ uint8_t doAutoMemory(uint16_t startfreq, uint16_t stopfreq, uint8_t startmem, ui
     if (percent != percentold) {
       switch (ThemeBase()) {
         case 7:
-          SignalSprite.pushImage(-107, -95, 292, 170, popupbackground_wo);
-          SquelchSprite.pushImage(-177, -135, 292, 170, popupbackground_wo);
+          drawMenuImage(SignalSprite, -107, -95, popupbackground_wo);
+          drawMenuImage(SquelchSprite, -177, -135, popupbackground_wo);
           break;
 
         default:
-          SignalSprite.pushImage(-107, -95, 292, 170, popupbackground);
-          SquelchSprite.pushImage(-177, -135, 292, 170, popupbackground);
+          drawMenuImage(SignalSprite, -107, -95, popupbackground);
+          drawMenuImage(SquelchSprite, -177, -135, popupbackground);
           break;
       }
 

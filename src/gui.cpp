@@ -1,3 +1,4 @@
+#include "SignalScale.h"
 #include "gui.h"
 #include "menugraphics.h"
 #include "spectrum.h"
@@ -45,7 +46,35 @@ static String AudioFeedbackText() {
 
 extern mem presets[];
 
+// Spectrum colors apply to the plot, while the radio uses the saved theme.
+static bool scopeColors;
+byte LiveLook = 1;
+int LiveMutedInk() { return BackgroundColor; }
+bool LivePaletteActive() { return scopeColors; }
+extern bool FMTuned();
+bool SyncLivePalette() {
+  const bool available = (TEF == 102 || TEF == 205) && band > BAND_GAP && band <= BAND_AIR && !FMTuned();
+  const bool changed = scopeColors != available;
+  scopeColors = available;
+  return changed;
+}
+
+// The only user of this action is the expanded live view. Redraw the
+// controls without SelectBand: no retuning and no reload of the DSP.
+void CycleLivePalette() {
+  if (!scopeColors) return;
+  LiveLook = (LiveLook+1)%3;
+  scopeColors = false;
+  BuildDisplay();
+  ShowFreq(0);
+  ShowTuneMode();
+  tftPrint(ALEFT, textUI(band == BAND_AIR ? 223 : 102+band-BAND_LW), 70, 32, PrimaryColor, BackgroundColor, 16);
+  tftPrint(ALEFT, band == BAND_AIR ? "MHz" : "kHz", 258, 76, ActiveColor, BackgroundColor, 28);
+  ShowStepSize();
+}
+
 void doTheme() {  // Use this to put your own colors in: http://www.barth-dev.de/online/rgb565-color-picker/
+  scopeColors = false;
   switch (ThemeBase()) {
     case 0:  // Default PE5PVB theme
       PrimaryColor = Yellow;
@@ -784,15 +813,15 @@ void BuildAFScreen() {
 
 void MenuPageBackground() {
   switch (ThemeBase()) {
-    case 7: tft.pushImage (0, 0, 320, 240, configurationbackground_wo); break;
-    default: tft.pushImage (0, 0, 320, 240, configurationbackground); break;
+    case 7: drawMenuImage(tft, 0, 0, configurationbackground_wo); break;
+    default: drawMenuImage(tft, 0, 0, configurationbackground); break;
   }
 }
 
 void MenuLineBackground(byte position, bool selected) {
   switch (ThemeBase()) {
-    case 7: FullLineSprite.pushImage (-8, -(position + 2), 320, 240, configurationbackground_wo); break;
-    default: FullLineSprite.pushImage (-8, -(position + 2), 320, 240, configurationbackground); break;
+    case 7: drawMenuImage(FullLineSprite, -8, -(position + 2), configurationbackground_wo); break;
+    default: drawMenuImage(FullLineSprite, -8, -(position + 2), configurationbackground); break;
   }
 
   if (selected) {
@@ -2962,8 +2991,8 @@ void ShowOneButton(byte item, bool selected) {
 void BuildBWSelector() {
   BWsettemp = BWPosition(BWset);
   switch (ThemeBase()) {
-    case 7: tft.pushImage (0, 0, 320, 240, configurationbackground_wo); break;
-    default: tft.pushImage (0, 0, 320, 240, configurationbackground); break;
+    case 7: drawMenuImage(tft, 0, 0, configurationbackground_wo); break;
+    default: drawMenuImage(tft, 0, 0, configurationbackground); break;
   }
   tftPrint(ACENTER, textUI(285), 160, 6, PrimaryColor, PrimaryColorSmooth, 16);
   showBWSelector();
@@ -2975,8 +3004,8 @@ void showBWSelector() {
 
 void BuildFreqKeypad() {
   switch (ThemeBase()) {
-    case 7: tft.pushImage(0, 0, 320, 240, configurationbackground_wo); break;
-    default: tft.pushImage(0, 0, 320, 240, configurationbackground); break;
+    case 7: drawMenuImage(tft, 0, 0, configurationbackground_wo); break;
+    default: drawMenuImage(tft, 0, 0, configurationbackground); break;
   }
   tftPrint(ACENTER, textUI(327), 160, 6, PrimaryColor, PrimaryColorSmooth, 16);
   showFreqKeypad();
@@ -3064,8 +3093,8 @@ void showFreqKeypad() {
 
 void BuildFreqBandPicker() {
   switch (ThemeBase()) {
-    case 7: tft.pushImage (0, 0, 320, 240, configurationbackground_wo); break;
-    default: tft.pushImage (0, 0, 320, 240, configurationbackground); break;
+    case 7: drawMenuImage(tft, 0, 0, configurationbackground_wo); break;
+    default: drawMenuImage(tft, 0, 0, configurationbackground); break;
   }
   tftPrint(ACENTER, textUI(327), 160, 6, PrimaryColor, PrimaryColorSmooth, 16);
   showFreqBandPicker();
@@ -3119,6 +3148,7 @@ static byte AMBandChoices() {
 }
 
 void BuildMenu() {
+  if (scopeColors) doTheme();
   items[DEVICESETTINGS] = DeviceItemCount();                                                   // Touch rows only on a touch model, SPI speed only where supported
   advancedRDS = false;
   BWtune = false;
@@ -3286,19 +3316,24 @@ void BuildAdvancedRDS() {
   xPos5 = 0;
 }
 
-// The scale of the modulation meter: the peak deviation on FM, 0 - 100 kHz, the modulation on AM, 0 - 120 %
+// The scale of the modulation meter: the modulation on FM, 0 - 120 %, and on AM, 0 - 120 %
 void DrawModScale(bool active) {
   uint16_t color = active ? ActiveColor : GreyoutColor, smooth = active ? ActiveColorSmooth : BackgroundColor;
-  tft.fillRect(16, 141, 178, 19, BackgroundColor);
+  tft.fillRect(16, 140, 178, 20, BackgroundColor);
   tft.drawLine(16, 143, 189, 143, color);
-  tft.fillRect(1, 127, 13, 17, BackgroundColor);                                                 // The letter changes with the band
-  tftPrint(ACENTER, band < BAND_GAP ? "\xCE\x94" : "M", 7, 128, color, smooth, 16);            // FM: a capital delta, the deviation; AM bands: the modulation
+  tft.fillRect(1, 127, 13, 17, BackgroundColor);
+  tftPrint(ACENTER, "M", 7, 128, color, smooth, 16);
   if (band < BAND_GAP) {
-    for (byte kHz = 5; kHz <= 95; kHz += 5) {
-      int x = 16 + 2 * (kHz * 86 / 100);
-      tft.fillRect(x, 141, 2, 2, active ? (kHz >= 75 ? BarSignificantColor : ModBarInsignificantColor) : GreyoutColor);
-      if (kHz % 15 == 0) tftPrint(ACENTER, String(kHz), x + 1, 144, color, smooth, 16);
+    for (int pct = 0; pct <= 120; pct += 10) {
+      const int x = 16 + 2 * FMModCell(pct);
+      const int h = pct % 20 == 0 ? 3 : 1;
+      tft.fillRect(x, 143-h, 2, h, active ? (pct >= 100 ? ModBarSignificantColor : ModBarInsignificantColor) : GreyoutColor);
     }
+    tftPrint(ALEFT, "0", 16, 144, color, smooth, 16);
+    for (int pct = 20; pct <= 80; pct += 20)
+      tftPrint(ACENTER, String(pct), 17 + 2 * FMModCell(pct), 144, color, smooth, 16);
+    tftPrint(ACENTER, "100", 157, 144, color, smooth, 16);
+    tftPrint(ARIGHT, "120", 193, 144, color, smooth, 16);
   } else {
     for (byte segments = 0; segments < 84; segments++) {
       bool high = segments > 54;
@@ -3312,40 +3347,17 @@ void DrawModScale(bool active) {
   }
 }
 
-void BuildDisplay() {
-  afscreen = false;
-  rdsstatscreen = false;
-  advancedRDS = false;
-  BWtune = false;
-  rdsreset = true;
-  modLevelForceRedraw = true;
-
-  tft.fillScreen(BackgroundColor);
-  tft.drawRect(0, 0, 320, 240, FrameColor);
-  tft.drawLine(0, 30, 320, 30, FrameColor);
-  tft.drawLine(0, 100, 320, 100, FrameColor);
+static void MeterFace() {
   tft.drawLine(0, 160, 195, 160, FrameColor);
   tft.drawLine(0, 180, 320, 180, FrameColor);
-  tft.drawLine(0, 217, 320, 217, FrameColor);
   tft.drawLine(16, 114, 189, 114, ActiveColor);
-  tft.drawLine(30, 30, 30, 0, FrameColor);
-  tft.drawLine(66, 30, 66, 0, FrameColor);
-  tft.drawLine(105, 30, 105, 0, FrameColor);
-  tft.drawLine(162, 30, 162, 0, FrameColor);
   tft.drawLine(195, 100, 195, 180, FrameColor);
   tft.drawLine(195, 144, 320, 144, FrameColor);
-  tft.drawLine(210, 180, 210, 217, FrameColor);
   tft.drawLine(257, 144, 257, 180, FrameColor);
-  tft.drawLine(248, 30, 248, 0, FrameColor);
-
   DrawModScale(showmodulation);
 
-  for (byte segments = 0; segments < 84; segments++) {
-    if (segments > 54) {
-      if (((segments - 53) % 10) == 0) tft.fillRect(22 + (2 * segments), 112, 2, 2, BarSignificantColor);
-    } else {
-      if (((segments + 1) % 6) == 0) tft.fillRect(22 + (2 * segments), 112, 2, 2, BarInsignificantColor);
-    }
+  for (int step=6; step<=94; step += (step<54 ? 6 : 10)) {
+    tft.fillRect(16+sBoundary(step)-2,112,2,2,step>54 ? BarSignificantColor : BarInsignificantColor);
   }
 
   if (usesquelch || autosquelch) tftPrint(ALEFT, "SQ:", 197, 147, ActiveColor, ActiveColorSmooth, 16);
@@ -3357,17 +3369,63 @@ void BuildDisplay() {
   tftPrint(ARIGHT, "%", 316, 147, ActiveColor, ActiveColorSmooth, 16);
 
   tftPrint(ACENTER, "S", 7, 101, ActiveColor, ActiveColorSmooth, 16);
-  tftPrint(ALEFT, "1", 21, 115, ActiveColor, ActiveColorSmooth, 16);
-  tftPrint(ALEFT, "3", 41, 115, ActiveColor, ActiveColorSmooth, 16);
-  tftPrint(ALEFT, "5", 61, 115, ActiveColor, ActiveColorSmooth, 16);
-  tftPrint(ALEFT, "7", 81, 115, ActiveColor, ActiveColorSmooth, 16);
-  tftPrint(ALEFT, "9", 101, 115, ActiveColor, ActiveColorSmooth, 16);
-  tftPrint(ALEFT, "+10", 127, 115, ActiveColor, ActiveColorSmooth, 16);
-  tftPrint(ALEFT, "+30", 160, 115, ActiveColor, ActiveColorSmooth, 16);
+  tftPrint(ACENTER, "1", 15+sBoundary(6), 115, ActiveColor, ActiveColorSmooth, 16);
+  tftPrint(ACENTER, "3", 15+sBoundary(18), 115, ActiveColor, ActiveColorSmooth, 16);
+  tftPrint(ACENTER, "5", 15+sBoundary(30), 115, ActiveColor, ActiveColorSmooth, 16);
+  tftPrint(ACENTER, "7", 15+sBoundary(42), 115, ActiveColor, ActiveColorSmooth, 16);
+  tftPrint(ACENTER, "9", 15+sBoundary(54), 115, ActiveColor, ActiveColorSmooth, 16);
+  tftPrint(ACENTER, "+10", 15+sBoundary(64), 115, ActiveColor, ActiveColorSmooth, 16);
+  tftPrint(ACENTER, "+30", 15+sBoundary(84), 115, ActiveColor, ActiveColorSmooth, 16);
 
-  tftPrint(ARIGHT, "kHz", 246, 4, ActiveColor, ActiveColorSmooth, 28);
   tftPrint(ARIGHT, unitString[unit], 316, 128, ActiveColor, ActiveColorSmooth, 16);
+}
 
+void RestoreScopeMeters() {
+  tft.fillRect(1, 101, 318, 79, BackgroundColor);
+  MeterFace();
+  if (autosquelch) showAutoSquelch(1);
+  Squelchold = -2;
+  SStatusold = 2000;
+  CNold = 254;
+  MPold = USold = 99;
+  modLevelForceRedraw = true;
+}
+
+void RestoreScopeLabels() {
+  tft.fillRect(1, 181, 318, 58, BackgroundColor);
+  tft.drawLine(0, 217, 319, 217, FrameColor);
+  tft.drawLine(210, 180, 210, 217, FrameColor);
+  tftPrint(ALEFT, "PS:", 3, 193, GreyoutColor, BackgroundColor, 16);
+  tftPrint(ALEFT, "RT:", 3, 221, GreyoutColor, BackgroundColor, 16);
+  tftPrint(ALEFT, "PI:", 212, radio.rds.region == 0 ? 193 : 184, GreyoutColor, BackgroundColor, 16);
+  if (radio.rds.region != 0) tftPrint(ALEFT, "ID:", 212, 201, GreyoutColor, BackgroundColor, 16);
+  PSold = PIold = " ";
+  CWInvalidate();
+}
+
+void BuildDisplay() {
+  SyncLivePalette();
+  afscreen = false;
+  rdsstatscreen = false;
+  advancedRDS = false;
+  BWtune = false;
+  rdsreset = true;
+  modLevelForceRedraw = true;
+
+  tft.fillScreen(BackgroundColor);
+  tft.drawRect(0, 0, 320, 240, FrameColor);
+  tft.drawLine(0, 30, 320, 30, FrameColor);
+  tft.drawLine(0, 100, 320, 100, FrameColor);
+  tft.drawLine(0, 217, 320, 217, FrameColor);
+  tft.drawLine(30, 30, 30, 0, FrameColor);
+  tft.drawLine(66, 30, 66, 0, FrameColor);
+  tft.drawLine(105, 30, 105, 0, FrameColor);
+  tft.drawLine(162, 30, 162, 0, FrameColor);
+  tft.drawLine(210, 180, 210, 217, FrameColor);
+  tft.drawLine(248, 30, 248, 0, FrameColor);
+
+  MeterFace();
+  tftPrint(ARIGHT, "kHz", 246, 4, ActiveColor, ActiveColorSmooth, 28);
   drawIcon(68, 5, RDSLogo, 35, 22, GreyoutColor);
   drawIcon(249, 4, Speaker, 28, 24, GreyoutColor);
 
@@ -3423,13 +3481,13 @@ static bool cleardone;                                   // clear result is on s
 
 static void ClearPopupRedraw(int title) {                // fresh popup for the result of a clear action
   switch (ThemeBase()) {
-    case 7: tft.pushImage(13, 30, 292, 170, popupbackground_wo); break;
-    default: tft.pushImage(13, 30, 292, 170, popupbackground); break;
+    case 7: drawMenuImage(tft, 13, 30, popupbackground_wo); break;
+    default: drawMenuImage(tft, 13, 30, popupbackground); break;
   }
   Infoboxprint(textUI(title));
   switch (ThemeBase()) {
-    case 7: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground_wo); break;
-    default: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground); break;
+    case 7: drawMenuImage(OneBigLineSprite, -11, -88, popupbackground_wo); break;
+    default: drawMenuImage(OneBigLineSprite, -11, -88, popupbackground); break;
   }
   OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
   OneBigLineSprite.setTextDatum(TC_DATUM);
@@ -3592,8 +3650,8 @@ void MenuUpDown(bool dir) {
   } else {
     const byte previousAudiofeedback = audiofeedback;
     switch (ThemeBase()) {
-      case 7: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground_wo); break;
-      default: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground); break;
+      case 7: drawMenuImage(OneBigLineSprite, -11, -88, popupbackground_wo); break;
+      default: drawMenuImage(OneBigLineSprite, -11, -88, popupbackground); break;
     }
 
     OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
@@ -4007,12 +4065,12 @@ void MenuUpDown(bool dir) {
             doTheme();
             switch (ThemeBase()) {
               case 7:
-                OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground_wo);
-                tft.pushImage (13, 30, 292, 170, popupbackground_wo);
+                drawMenuImage(OneBigLineSprite, -11, -88, popupbackground_wo);
+                drawMenuImage(tft, 13, 30, popupbackground_wo);
                 break;
               default:
-                OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground);
-                tft.pushImage (13, 30, 292, 170, popupbackground);
+                drawMenuImage(OneBigLineSprite, -11, -88, popupbackground);
+                drawMenuImage(tft, 13, 30, popupbackground);
                 break;
             }
 
@@ -4825,23 +4883,23 @@ void DoMenu() {
     if (menupage != INDEX) {
       menuopen = true;
       switch (ThemeBase()) {
-        case 7: tft.pushImage (13, 30, 292, 170, popupbackground_wo); break;
-        default: tft.pushImage (13, 30, 292, 170, popupbackground); break;
+        case 7: drawMenuImage(tft, 13, 30, popupbackground_wo); break;
+        default: drawMenuImage(tft, 13, 30, popupbackground); break;
       }
       showMenuOpenTouchButtons();
 
       if (menupage == CONNECTIVITY && menuoption == ITEM3) {
         switch (ThemeBase()) {
-          case 7: tft.pushImage (0, 0, 320, 240, configurationbackground_wo); break;
-          default: tft.pushImage (0, 0, 320, 240, configurationbackground); break;
+          case 7: drawMenuImage(tft, 0, 0, configurationbackground_wo); break;
+          default: drawMenuImage(tft, 0, 0, configurationbackground); break;
         }
         tftPrint(ACENTER, (textUI(SetupMenuTitle(menupage))), 160, 6, ActiveColor, ActiveColorSmooth, 16);
       }
     }
 
     switch (ThemeBase()) {
-      case 7: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground_wo); break;
-      default: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground); break;
+      case 7: drawMenuImage(OneBigLineSprite, -11, -88, popupbackground_wo); break;
+      default: drawMenuImage(OneBigLineSprite, -11, -88, popupbackground); break;
     }
 
     OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
@@ -5794,8 +5852,8 @@ void DoMenu() {
       OneBigLineSprite.drawString(textUI(216), 135, 0);
       OneBigLineSprite.pushSprite(24, 118);
       switch (ThemeBase()) {
-        case 7: OneBigLineSprite.pushImage(-11, -118, 292, 170, popupbackground_wo); break;
-        default: OneBigLineSprite.pushImage(-11, -118, 292, 170, popupbackground); break;
+        case 7: drawMenuImage(OneBigLineSprite, -11, -118, popupbackground_wo); break;
+        default: drawMenuImage(OneBigLineSprite, -11, -118, popupbackground); break;
       }
       OneBigLineSprite.drawString(String(memstartpos + 1) + " - " + String(memstoppos + 1) + " " + String(textUI(277)), 135, 0);
       OneBigLineSprite.pushSprite(24, 148);
@@ -5961,6 +6019,9 @@ static bool meterCalibrationActive;
 bool IsSetupPage(byte page) {
   return page == DEVICESETTINGS;
 }
+bool SetupControlsActive() {
+  return IsSetupPage(menupage);
+}
 int SetupMenuTitle(byte page) {
   if (page == DEVICESETTINGS) return 335;
   return 189 + page - 1;
@@ -6025,8 +6086,8 @@ String SetupMenuValue(byte page, byte item) {
 }
 static void DrawSetupValue() {
   switch (ThemeBase()) {
-    case 7: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground_wo); break;
-    default: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground); break;
+    case 7: drawMenuImage(OneBigLineSprite, -11, -88, popupbackground_wo); break;
+    default: drawMenuImage(OneBigLineSprite, -11, -88, popupbackground); break;
   }
   OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
   OneBigLineSprite.setTextDatum(TC_DATUM);
@@ -6068,7 +6129,7 @@ void SetupPrompt(int label) {
   // Clear only the title band: a one-line prompt sits on the second row of a two-line one,
   // so the texts would overlap (issue #968)
   tft.setViewport(13, 30, 292, 88);
-  tft.pushImage(0, 0, 292, 170, ThemeBase() == 7 ? popupbackground_wo : popupbackground);
+  drawMenuImage(tft, 0, 0, ThemeBase() == 7 ? popupbackground_wo : popupbackground);
   tft.resetViewport();
   DrawSetupTitle(textUI(label), 48, ActiveColor, ActiveColorSmooth);
 }
@@ -6166,7 +6227,7 @@ void OpenSetupMenu() {
     ShowAbout();
     return;
   }
-  tft.pushImage(13, 30, 292, 170, ThemeBase() == 7 ? popupbackground_wo : popupbackground);
+  drawMenuImage(tft, 13, 30, ThemeBase() == 7 ? popupbackground_wo : popupbackground);
   showMenuOpenTouchButtons();
   int label = SetupMenuLabel(menupage, menuitem);
   if (DeviceRow(menuitem) == DEV_CALIBRATE) label = 346;

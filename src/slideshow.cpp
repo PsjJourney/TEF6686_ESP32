@@ -29,10 +29,11 @@ static int lineDrawn = -1;
 static bool iconDirty;
 static int32_t lookedFor = -1;                       // The PI SPIFFS was searched for: once per PI, it is slow
 static char path[24];
+extern bool PiBusy();
 
 static bool Find(uint16_t pi) {
-  for (const char *type : {"png", "jpg"}) {
-    snprintf(path, sizeof(path), "/logo_%04X.%s", pi, type);
+  for (const char *pattern : {"/local_%04X.jpg", "/local_%04X.bak", "/logo_%04X.png", "/logo_%04X.jpg"}) {
+    snprintf(path, sizeof(path), pattern, pi);
     if (SPIFFS.exists(path)) return true;
   }
   path[0] = 0;
@@ -64,9 +65,19 @@ static void Finish(bool found) {
   iconDirty = true;
 }
 
+static void Fallback() {
+  Finish(radio.rds.piLocked && lookedFor == radio.rds.correctPI && Find(radio.rds.correctPI));
+}
+void LogoRescan() {
+  Finish(false);
+  Rds2Forget();
+  lookedFor = -1; state = IDLE; since = millis(); path[0] = 0;
+}
+
 void LogoTick() {
   if (millis() - lastTick < 100) return;
   lastTick = millis();
+  if (PiBusy()) return;
   const unsigned int tuned = band == BAND_OIRT ? frequency_OIRT : frequency;
   if (band != tunedBand || (band < BAND_GAP && tuned != tunedTo)) {                             // Another station: start again
     if (lineDrawn > 0 && MainScreen()) Line(0);
@@ -85,13 +96,8 @@ void LogoTick() {
     ShowRDSLogo(RDSstatus);
   }
   if (band >= BAND_GAP) return;
-  if ((state == PROBE || state == RECEIVE) && radio.rds.piLocked && radio.rds.correctPI != lookedFor) {   // Another PI: its own logo
-    if (Tuner_Rds2_Active()) Rds2Stop();
-    Rds2Forget();
-    if (lineDrawn > 0 && MainScreen()) Line(0);
-    lineDrawn = -1;
-    state = IDLE;
-    since = millis();
+  if (lookedFor >= 0 && ((radio.rds.piLocked && radio.rds.correctPI != lookedFor) || (!radio.rds.piLocked && state == NONE))) {   // Another PI: its own logo
+    LogoRescan();
   }
 
   switch (state) {
@@ -101,20 +107,14 @@ void LogoTick() {
         break;
       }
       if (millis() - since < 1500) break;                                                       // The PI of this station, not of the one before
-      if (lookedFor != radio.rds.correctPI) {
-        lookedFor = radio.rds.correctPI;
-        if (Find(radio.rds.correctPI)) {
-          state = READY;
-          iconDirty = true;
-          break;
-        }
-      }
-      if (Tuner_Polar_Locked() || spectrumvisible) break;                                       // Polar stereo never comes with RDS2
+      lookedFor = radio.rds.correctPI;
+      if (spectrumvisible) break;
+      if (Tuner_Polar_Locked()) { Fallback(); break; }
       if (Rds2Cycle(0x0E, 3000)) {                                                              // Streams 1 to 3
         state = PROBE;
         since = millis();
       } else {
-        state = NONE;                                                                           // Not with this tuner or patch
+        Fallback();                                                                           // Not with this tuner or patch
       }
       break;
 
@@ -129,7 +129,7 @@ void LogoTick() {
         state = RECEIVE;
         break;
       }
-      if ((millis() - since > 6000 && !rds2Groups[1] && !rds2Groups[2] && !rds2Groups[3]) || millis() - since > 30000) Finish(false);
+      if ((millis() - since > 6000 && !rds2Groups[1] && !rds2Groups[2] && !rds2Groups[3]) || millis() - since > 30000) Fallback();
       break;
 
     case RECEIVE: {
@@ -142,11 +142,16 @@ void LogoTick() {
         break;
       }
       if (file.saved) {
-        Finish(Find(radio.rds.correctPI));
+        // Use the exact freshly saved path even if another format is cached.
+        if (radio.rds.piLocked && lookedFor == radio.rds.correctPI &&
+            (strstr(file.name, ".png") || strstr(file.name, ".jpg")) && SPIFFS.exists(file.name)) {
+          strlcpy(path, file.name, sizeof(path));
+          Finish(true);
+        } else Fallback();
         break;
       }
       if ((file.size && !file.segments) || (file.complete && !file.saved)) {                                   // Too large, or no room for it
-        Finish(false);
+        Fallback();
         break;
       }
       const uint16_t segments = file.segments;                                                  // The RDS2 task clears it for another file

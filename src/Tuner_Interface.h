@@ -2,7 +2,7 @@
 #define TUNER_INTERFACE_H
 
 void Tuner_I2C_Init();
-enum { PATCH_NORMAL = 0, PATCH_AIR = 1, PATCH_SSB = 2, PATCH_NFM = 4, PATCH_POLAR = 8 };           // Changes to the patch; the air band goes with one of the others
+enum { PATCH_NORMAL = 0, PATCH_AIR = 1, PATCH_SSB = 2, PATCH_NFM = 4, PATCH_POLAR = 8, PATCH_SCA = 24, PATCH_LIVE = 32 };           // Changes to the patch; the air band goes with one of the others
 bool Tuner_Patch(byte TEF, byte variant = PATCH_NORMAL, bool fast = false);
 void Tuner_Patch_Mode(byte TEF, byte variant);
 void Tuner_Write_Memory(uint16_t address, uint16_t value);
@@ -39,3 +39,6 @@ bool Tuner_Table_Write(const unsigned char *tab);
 void Tuner_Reset(void);
 bool Tuner_Find();
 #endif
+bool Tuner_SCA_Check(bool route);
+extern byte scaError;
+extern char scaFault[36];

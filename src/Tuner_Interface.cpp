@@ -119,6 +119,8 @@ struct PatchChanges {
 };
 #define PATCH_CHANGES(table) {table, sizeof(table) / sizeof(table[0])}
 #include "Tuner_Patch_Base.h"
+#include "LivePatch.h"
+#include "LivePatch205.h"
 
 // Air band: the tuner demodulates AM while its RF part is set to FM (VHF). AM counts in steps of 5 kHz with this
 // patch, so the other bands need the normal one back. V102, in place of ROM 267b (band flags, RF input), 2686
@@ -892,10 +894,13 @@ static const PatchWord polarLut102[] = {
   {33, {0x3F, 0xFF}},
 };
 
+#include "ScaCode.h"
+static constexpr uint16_t scaCoef=0x1f90;
+static const PatchWord scaFir102[]={{384,{0xf0,0x00,uint8_t(scaCoef>>8),uint8_t(scaCoef),0x60,0x0c}}};
 // The changes for a variant, in the order in which they are made
 static byte Tuner_Patch_Changes(byte TEF, byte variant, bool lut, PatchChanges *list) {
   byte n = 0;
-  bool demod = variant & (PATCH_SSB | PATCH_NFM);
+  bool demod = variant & (PATCH_SSB | PATCH_NFM | PATCH_LIVE);
 #ifdef HAS_AIR_BAND
   bool air = variant & PATCH_AIR;
 #else
@@ -921,10 +926,12 @@ static byte Tuner_Patch_Changes(byte TEF, byte variant, bool lut, PatchChanges *
     if (air) list[n++] = PATCH_CHANGES(finePatch205);
 #endif
     if (!air) list[n++] = PATCH_CHANGES(halfPatch205);
+    if (variant & PATCH_LIVE) list[n++] = variant & PATCH_SSB ? PatchChanges PATCH_CHANGES(liveSsb205) : PatchChanges PATCH_CHANGES(live205);
   } else if (TEF == 102) {
     list[n++] = lut ? PatchChanges PATCH_CHANGES(baseLut102) : PatchChanges PATCH_CHANGES(basePatch102);
     if (variant & PATCH_POLAR) {                                                                  // Only for itself
       list[n++] = lut ? PatchChanges PATCH_CHANGES(polarLut102) : PatchChanges PATCH_CHANGES(polarPatch102);
+      if(!lut && variant==PATCH_SCA){list[n++]=PATCH_CHANGES(sca102code);list[n++]=PATCH_CHANGES(scaFir102);}
       return n;
     }
 #ifdef HAS_AIR_BAND
@@ -941,6 +948,8 @@ static byte Tuner_Patch_Changes(byte TEF, byte variant, bool lut, PatchChanges *
 #ifdef HAS_AIR_BAND
     if (air) list[n++] = PATCH_CHANGES(finePatch102);
 #endif
+    // The LUT stays disabled until the control words have been verified.
+    if (variant & PATCH_LIVE) list[n++] = variant & PATCH_NFM ? PatchChanges PATCH_CHANGES(liveNfm102) : PatchChanges PATCH_CHANGES(liveAm102);
   }
   return n;
 }
@@ -996,6 +1005,127 @@ static const PolarTuner polar205 = {0x1A50, 0x1E40, 0x1F00, 0x1F20, 0x1F9C, 0x1F
 static const PolarTuner polar102 = {0x0D10, 0x01C0, 0x0280, 0x02E0, 0x02A0, 0x0080, 0x0751, 0x08F9};
 static const PolarTuner *polarTuner = nullptr;                                                    // Null without the patch of polar stereo
 
+// Temporary V102 FM subcarrier decoder. Keep the existing FM hook, quadrature
+// mixer and 8:1 decimator. SCA owns the MPX and RDS2 RAM exclusively.
+static constexpr PolarTuner sca102={0x0d10,0x1ed0,scaCoef,0x1fcc,0x1fb0,0x1d61,0x0751,0x08f9};
+static_assert(sca102.buf>=0x1ecd && sca102.buf+192==sca102.coef &&
+ sca102.coef+32==sca102.brows && sca102.brows+28==sca102.tab &&
+ sca102.tab+48<=0x2000 && sca102.trows+10<=RDS102+1,"SCA layout");
+byte scaError=0;
+static bool scaLoaded=false;
+static bool scaSetupOK=false;
+static bool scaFast=false;
+static bool scaSpeed(uint16_t &v){
+  return Tuner_Read_Memory_Now(mpx102.rate,v) &&
+         (v==0x4B00 || v==0x4839);
+}
+char scaFault[36]={};
+static bool scaChecked(uint16_t address,uint16_t value) {
+  TunerGuard lock;
+  uint8_t cmd[]={0xfa,2,1,0,0,highByte(address),lowByte(address),highByte(value),lowByte(value)};
+  uint8_t readCmd[]={0xfa,0x82,1,0,0,highByte(address),lowByte(address)};
+  char stage='W';
+  uint16_t got=0;
+  // Retry a read before rewriting. A moving or inaccessible cell still fails closed.
+  for(int attempt=0;attempt<3;attempt++){
+    if(attempt)delay(attempt*3);
+    {
+      stage='W';
+      if(!Tuner_WriteBuffer(cmd,sizeof(cmd)))continue;
+      if(attempt)delay(2);else delayMicroseconds(450);
+    }
+    for(int pass=0;pass<2;pass++){
+      if(pass)delay(2);
+      stage='R';
+      unsigned char data[2];
+      if(!Tuner_WriteBuffer(readCmd,sizeof(readCmd)))continue;
+      if(attempt || pass)delay(2);
+      if(!Tuner_ReadBuffer(data,2))continue;
+      got=word(data[0],data[1]);
+      if(got==value)return true;
+      stage='V';
+    }
+  }
+  if(stage=='V')snprintf(scaFault,sizeof(scaFault),"E3V %04X %04X/%04X",unsigned(address),unsigned(value),unsigned(got));
+  else snprintf(scaFault,sizeof(scaFault),"E3%c %04X",stage,unsigned(address));
+  return false;
+}
+static bool scaSetup(){
+  const PolarTuner &p=sca102;
+  uint16_t speed=0;
+  scaError=2;
+  if(!scaSpeed(speed))return false;
+  scaError=3;
+  scaFast=speed==0x4B00;
+  // 32 tap symmetric anti-alias filter followed by a seven tap channel filter.
+  static const int16_t taps[2][16]={
+   {-616,379,679,1186,1889,2779,3841,5044,6348,7699,9033,10283,11384,12270,12892,13214},
+   {-483,648,938,1469,2189,3076,4106,5250,6469,7713,8930,10059,11045,11835,12388,12672}};
+  static const int16_t post[2][4]={{646,4020,7260,8915},{842,4167,7066,8620}};
+  // 67.71 or 67.50 kHz. Residual centre error is removed by DC tracking.
+  const int period=scaFast?5:24,cycles=scaFast?1:5,rows=scaFast?5:3;
+  const float frames=speed*1125.f/512.f;
+  scaFault[0]=0;
+  if(!scaChecked(p.state-15,0xdead))return false;
+  bool ok=true;
+  auto put=[&](uint16_t address,uint16_t value){
+    if(ok)ok=scaChecked(address,value);
+  };
+  for(int i=0;i<192;i++)put(p.buf+i,0);
+  for(int i=0;i<32;i++)put(p.coef+i,taps[scaFast][i<16?i:31-i]);
+  for(int i=0;i<4;i++){
+    for(int k=0;k<6;k++)put(p.brows+7*i+k,p.buf+8*i+32*k);
+    put(p.brows+7*i+6,p.brows+7*((i+1)%4));
+  }
+  for(int i=0;i<(scaFast?12:24);i++){
+    const float a=2*PI*cycles*i/period;
+    put(p.tab+2*i,int16_t(lroundf(32767*sinf(a))));
+    put(p.tab+2*i+1,int16_t(lroundf(32767*cosf(a))));
+  }
+  for(int i=0;i<rows;i++){
+    put(p.trows+2*i,p.tab+2*((8*i)%period));
+    put(p.trows+2*i+1,p.trows+2*((i+1)%rows));
+  }
+  for(int i=-16;i<16;i++)if(i!=-15)put(p.state+i,0);
+  put(p.state-14,p.trows);
+  for(int i=0;i<4;i++)put(p.state+8+i,post[scaFast][i]);
+  put(p.state+6,lroundf(32768*(1-expf(-2*PI*80/frames))));
+  put(p.state+12,lroundf(32768*(1-expf(-1/(frames*75e-6f)))));
+  if(ok)ok=scaChecked(p.state-15,p.brows);
+  if(ok)scaError=0;
+  return ok;
+}
+bool Tuner_SCA_Check(bool route){
+  if(!scaLoaded || !scaSetupOK)return false;
+  const PolarTuner &p=sca102;
+  uint16_t rate=0,magic=0,a=0,b=0;
+  scaError=2;
+  if(!scaSpeed(rate) || (rate==0x4B00)!=scaFast)return false;
+  scaError=4;
+  Tuner_Write_Memory(p.state+13,0);
+  delay(2);
+  if(!Tuner_Read_Memory_Now(p.state+13,magic)||magic!=0x6741)return false;
+  scaError=5;
+  if(!Tuner_Read_Memory_Now(p.audio,a)||!Tuner_Read_Memory_Now(p.audio+1,b))return false;
+  if(route){
+    if(a!=p.sound || b!=p.sound+1)return false;
+    scaError=6;
+    // Do not connect the output if it is stuck near a rail or the reads fail.
+    for(int i=0;i<16;++i){
+      uint16_t sample;
+      if(!Tuner_Read_Memory_Now(p.state+14,sample) || abs((int)(int16_t)sample)>24000)return false;
+      delay(1);
+    }
+    scaError=7;
+    Tuner_Write_Memory(p.audio,p.state+14);
+    Tuner_Write_Memory(p.audio+1,p.state+15);
+    if(!Tuner_Read_Memory_Now(p.audio,a)||!Tuner_Read_Memory_Now(p.audio+1,b))return false;
+  }
+  if(a!=p.state+14 || b!=p.state+15){scaError=7;return false;}
+  scaError=0;
+  return true;
+}
+
 // Only with the normal patch, which is the one of FM, or that of polar stereo. The cells hold garbage after a reset
 bool Tuner_Deviation_Start(byte TEF, bool polar) {
   if (TEF != 205 && TEF != 102) return false;
@@ -1007,9 +1137,22 @@ bool Tuner_Deviation_Start(byte TEF, bool polar) {
   for (int8_t i = 0; i < 2; i++) Tuner_Write_Memory(mpxTuner->control + i, 0);
   if (TEF == 205) Tuner_Write_Memory(0x1923, 0x63A7);                                           // FA 81 reads 4 words at once
   polarTuner = !polar ? nullptr : TEF == 102 ? &polar102 : &polar205;
-  if (polar) Tuner_Polar_Start();                                                                 // Before the hook runs
+  if(scaLoaded){
+    scaSetupOK=scaSetup();
+    if(!scaSetupOK){
+      Data_Accelerator=accelerator;
+      return false; // never connect the MPX hook to a partially populated table
+    }
+  }
+  else if (polar) Tuner_Polar_Start();                                                                 // Before the hook runs
   if (TEF == 102) Tuner_Write_Memory(RDS102 + 1, 0);                                              // No RDS2 yet
-  Tuner_Write_Memory(0x0EA0, mpxTuner->hook);
+  if(scaLoaded){
+    if(!scaChecked(0x0EA0,mpxTuner->hook)){
+      scaError=3; scaSetupOK=false;
+      Data_Accelerator=accelerator;
+      return false;
+    }
+  } else Tuner_Write_Memory(0x0EA0, mpxTuner->hook);
   Data_Accelerator = accelerator;
   return true;
 }
@@ -1222,7 +1365,7 @@ static bool Tuner_Rds2_Start102(byte stream) {
 }
 
 bool Tuner_Rds2_Start(byte stream) {
-  if (!mpxTuner || stream > 3) return false;
+  if (scaLoaded || !mpxTuner || stream > 3) return false;
   if (mpxTuner == &mpx102) return polarTuner ? false : Tuner_Rds2_Start102(stream);   // Its polar patch has no RDS2
   if (!polarTuner || !polarPeriod) return false;                                                  // Only with the patch of polar stereo
   rds2 = &rds205;
@@ -1340,14 +1483,15 @@ uint16_t Tuner_Rds2_Read(uint16_t *words, uint16_t max) {
 
 bool Tuner_MPX(byte TEF, bool on) {
   if (TEF != 205 && TEF != 102) return false;
-  if (on || !mpxTuner) return Tuner_Deviation_Start(TEF);
+  if(scaLoaded)return false;
+  if(on || !mpxTuner)return Tuner_Deviation_Start(TEF);
   Tuner_Write_Memory(mpxTuner->control + 1, 0);                                                   // No copying; the deviation goes on
   Tuner_Write_Memory(0x0EA0, mpxTuner->hook);
   return true;
 }
 
 void Tuner_MPX_Start() {
-  if (!mpxTuner) return;
+  if (scaLoaded || !mpxTuner) return;
   if (rds2On && rds2 == &rds102) Tuner_Rds2_Stop();                                               // Its ring is where the samples go
   Tuner_Write_Memory(mpxTuner->control, mpxTuner->control + 2);
   Tuner_Write_Memory(mpxTuner->control + 1, Tuner_MPX_Samples() / 4);
@@ -1356,7 +1500,7 @@ void Tuner_MPX_Start() {
 // 2 words a frame, so 3.2 ms for 512 samples. True when they are there, with their rate in Hz: 162500 or 168750, depending on the oscillator
 bool Tuner_MPX_Ready(unsigned long &rate) {
   uint16_t left, speed;
-  if (!mpxTuner) return false;
+  if (scaLoaded || !mpxTuner) return false;
   if (!Tuner_Read_Memory(mpxTuner->control + 1, left) || left || !Tuner_Read_Memory(mpxTuner->rate, speed)) return false;
   rate = speed * 1125UL / 128;
   return rate > 150000 && rate < 180000;
@@ -1364,7 +1508,7 @@ bool Tuner_MPX_Ready(unsigned long &rate) {
 
 // Reads 8 samples
 bool Tuner_MPX_Read(uint16_t index, int8_t *samples) {
-  if (!mpxTuner) return false;
+  if (scaLoaded || !mpxTuner) return false;
   TunerGuard guard;
   const uint16_t address = mpxTuner->control + 2 + index / 2;
   unsigned char cmd[] = {0xFA, 0x81, 0x01, 0x00, mpxTuner->sub, highByte(address), lowByte(address)};
@@ -1490,10 +1634,13 @@ static byte loadedVariant = PATCH_NORMAL;                                       
 
 bool Tuner_Patch(byte TEF, byte variant, bool fast) {
   TunerGuard guard;
+  if(variant==PATCH_SCA && TEF!=102)return false;
+  scaLoaded=variant==PATCH_SCA;
+  scaSetupOK=false;
   loadedVariant = variant;
   rds2On = false;
   polarLocked = false;
-  PatchChanges list[9];
+  PatchChanges list[10];
   const byte pause = fast ? 5 : 100, block = fast ? 120 : 24;
   bool ok = true;
   Tuner_Reset();
@@ -1650,4 +1797,45 @@ void Tuner_Init(const unsigned char *table) {
     if (!Tuner_Table_Write(p + i)) break;
     i += pgm_read_byte(p + i) + 1;
   }
+}
+
+// Same FA81 burst reader as MPX, with the matching chip-specific vector.
+// LiveRadio checks a four-word pattern before enabling the V205 tap.
+bool LiveReadFour(uint16_t address, int16_t *values, bool v205) {
+  TunerGuard guard;
+  if (!(loadedVariant & PATCH_LIVE) || address < 0x1EF0 || address > 0x1FEC) return false;
+  uint8_t cmd[] = {0xFA,0x81,1,0,uint8_t(v205 ? mpx205.sub : mpx102.sub),highByte(address),lowByte(address)}, bytes[8];
+  Wire.beginTransmission(tefAddress);
+  Wire.write(cmd, sizeof(cmd));
+  if (Wire.endTransmission() != 0 || !Tuner_ReadBuffer(bytes,8)) return false;
+  for (int k=0; k<4; ++k) values[k] = int16_t(word(bytes[2*k],bytes[2*k+1]));
+  return true;
+}
+
+// The AGC call site is experimental. Reject a half-rate or multi-rate
+// capture before the first display frame, even if the input rings are OK.
+bool LiveRate205(uint16_t speed) {
+  TunerGuard guard;
+  if (!(loadedVariant & PATCH_LIVE)) return false;
+  for (int attempt=0; attempt<2; ++attempt) {
+    // Same FA02 command as Tuner_Write_Memory, without its 2 ms delay.
+    uint8_t cmd[] = {0xfa,2,1,0,0,0x1e,0xe4,0,128};
+    Wire.beginTransmission(tefAddress);
+    Wire.write(cmd,sizeof(cmd));
+    if (Wire.endTransmission()!=0) return false;
+    const uint32_t start=micros();
+    delayMicroseconds(1500);
+    const uint32_t before=micros()-start;
+    uint16_t remaining;
+    if (!Tuner_Read_Memory_Now(0x1ee4,remaining)) return false;
+    const uint32_t after=micros()-start;
+    delay(5);
+    uint16_t finalCount;
+    if (!Tuner_Read_Memory_Now(0x1ee4,finalCount) || finalCount) return false;
+    if (after>2600 || after-before>800) continue; // Long scheduler pause.
+    const unsigned ticks = speed==0x4b00 ? 27 : 26;
+    const unsigned elapsed = remaining<=128 ? (128-remaining)*640u : 0;
+    if (remaining && elapsed+220*ticks>=before*ticks && elapsed<=(after+220)*ticks) return true;
+  }
+  return false;
 }

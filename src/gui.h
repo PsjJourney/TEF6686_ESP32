@@ -199,6 +199,7 @@ extern int xPos3;
 extern int xPos4;
 extern int xPos5;
 extern int16_t SStatus;
+int SignalLevelForDisplay();
 extern int8_t LevelOffset;
 extern int8_t LowLevelSet;
 extern int8_t MPold;
@@ -248,7 +249,13 @@ void MenuButtonBackground();                                                    
 void BuildAdvancedRDS();
 extern bool modLevelForceRedraw;
 void BuildDisplay();
+// Shared by the scale and the FM meter; the last cell is reserved for the peak.
+static inline int FMModCell(unsigned percent) {
+  return percent >= 120 ? 86 : (percent * 86 + 60) / 120;
+}
 void DrawModScale(bool active);
+void RestoreScopeMeters();
+void RestoreScopeLabels();
 void BuildBWSelector();
 void MenuUpDown(bool dir);
 void DoMenu();
@@ -273,7 +280,6 @@ byte SelectorMode(byte index);
 byte BWOption(byte sel);
 void drawBWButton(byte sel, bool selected);
 byte &Demod();
-extern const uint16_t popupbackground[], popupbackground_wo[];                                  // menugraphics.h, only once in the flash
 void BuildFreqKeypad();
 String AirFrequencyText(unsigned int freq);
 bool AMBandEnabled(byte b);
@@ -289,6 +295,11 @@ extern void updateBW();
 extern void ShowStepSize();
 extern void updateiMS();
 extern void updateEQ();
+extern byte LiveLook;
+extern bool SyncLivePalette();
+extern void CycleLivePalette();
+extern int LiveMutedInk();
+extern bool LivePaletteActive();
 extern void doTheme();
 extern void tryWiFi();
 extern void TuneUp();
@@ -306,6 +317,8 @@ extern void showAutoSquelch(bool mode);
 extern uint8_t doAutoMemory(uint16_t startfreq, uint16_t stopfreq, uint8_t startmem, uint8_t stopmem, bool rdsonly, uint8_t doublepi);
 extern void ClearMemoryRange(uint8_t start, uint8_t stop);
 extern bool handleCreateNewLogbook();
+#include "MenuImage.h"
+
 extern const char* textUI(uint16_t number);
 // Device settings page: the startup functions, reachable from the menu
 extern byte displayflip;
@@ -314,6 +327,7 @@ extern bool invertdisplay;
 extern bool optenc;
 extern bool arsdisplay;
 bool IsSetupPage(byte page);
+bool SetupControlsActive();
 int SetupMenuLabel(byte page, byte item);
 int SetupMenuTitle(byte page);
 String SetupMenuValue(byte page, byte item);

@@ -2,6 +2,7 @@
 #define TEF668X_H
 
 #include "Arduino.h"
+#include "EnhancedText.h"
 #include "Tuner_Drv_Lithio.h"
 #include "Tuner_Interface.h"
 
@@ -726,6 +727,9 @@ class TEF6686 {
     void SetFreq(uint16_t frequency, byte kHz = 0);                                             // FM in 10 kHz, plus 0 to 9 kHz
     bool getDeviation(uint16_t &deviation);
     bool setMPX(bool on);
+    bool sca67(bool on);
+    bool scaLive();
+    int scaVolume(int delta=0);
     bool readMPX(int8_t *samples, unsigned long &rate);                                         // Tuner_MPX_Samples() of them
     byte getKHz(uint16_t frequency) { return frequency == currentfreq2 ? khz : 0; }             // The kHz this FM frequency was tuned with
     void SetFreqAM(uint16_t frequency, bool scan = false);                                      // scan: only the level matters, in SSB too
@@ -839,7 +843,7 @@ class TEF6686 {
     char ptyn_buffer[9];
     char eon_buffer[20][9];
     bool pslong_process;
-    char eRT_buffer[129];
+    EnhancedText ertParts;
     char rt_buffer[65];
     char rt_buffer2[65];
     char rt_buffer32[33];
