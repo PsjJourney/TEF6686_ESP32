@@ -30,12 +30,10 @@ using fs::FS;
 #include "src/rds.h"
 #include "src/touch.h"
 #include "src/logbook.h"
-#include "src/eibi.h"
 #include "src/cw.h"
 #include "src/rtc_rx8010.h"
 #include "src/splash.h"
 #include "src/audiocues.h"
-#include "src/games.h"
 #include "src/spectrum.h"
 #include "src/slideshow.h"
 #include "src/theme_editor.h"
@@ -228,7 +226,7 @@ byte amcodectcount;
 byte amgain;
 byte HighCutLevel;
 byte HighCutOffset;
-byte items[11] = {10, 10, 8, 10, 10, 10, 10, 10, 10, 9, 7};  // the Device page count is set by BuildMenu()
+byte items[11] = {9, 10, 8, 10, 10, 10, 9, 10, 10, 9, 7};  // the Device page count is set by BuildMenu()
 byte iMSEQ;
 byte iMSset;
 byte language;
@@ -1706,7 +1704,6 @@ void GetData() {
   if (!afscreen && !rdsstatscreen) ShowSignalLevel();
   RotaryTune();
   if (!BWtune && !freqkeypadtune && !freqBandPicker && !menu && !rdsstatscreen && !TextShown()) showPS();    // CW has its text there
-  if (band > BAND_GAP && !BWtune && !freqkeypadtune && !freqBandPicker && !menu && !screenmute && !TextShown()) EibiShow();     // CW has its text there
 
   if (band < BAND_GAP && !BWtune && !freqkeypadtune && !freqBandPicker && !menu) {
     if (advancedRDS && !afscreen && !rdsstatscreen && !screenmute) ShowAdvancedRDS();
@@ -2125,7 +2122,6 @@ void ToggleSWMIBand(bool frequencyup) {
 
 void SelectBand() {
   radio.amOnly = band == BAND_LW || band == BAND_MW;
-  EibiClear();
   CWInvalidate();                                                                               // The names of PS, PI and RT are drawn over its field
   if (afscreen || advancedRDS || rdsstatscreen) {
     BuildDisplay();
@@ -2325,22 +2321,6 @@ void doStereoToggle() {
     EEPROM.commit();
   }
   cueOnOff(StereoToggle);
-}
-
-// The games, from the main menu. They start when the key that opened them is released
-void OpenGames() {
-  while (ReadButton(ROTARY_BUTTON) == LOW) delay(10);
-#ifdef DYNAMIC_SPI_SPEED
-  tft.setSPISpeed(40);
-#endif
-  GamesMenu(ROTARY_BUTTON, MODEBUTTON, BWBUTTON, BANDBUTTON);
-#ifdef DYNAMIC_SPI_SPEED
-  if (spispeed != SPI_SPEED_AUTO) ApplySPISpeed();                                             // The menu itself runs at 40 MHz in auto mode
-#endif
-  PSSprite.unloadFont();                                                                       // A game may have put the font of the main screen back
-  if (language == LANGUAGE_CHS) PSSprite.loadFont(FONT16_CHS); else PSSprite.loadFont(FONT16);
-  BuildMenu();
-  while (ReadButton(MODEBUTTON) == LOW) delay(50);
 }
 
 void ModeButtonPress() {
@@ -5634,15 +5614,6 @@ void MuteScreen(bool setting) {
 
 void DefaultSettings() {
   EEPROM.writeByte(EE_BYTE_ARS_DISPLAY, 0);
-  for (byte i = 0; i < 30; i++) {  // empty halls of fame
-    EEPROM.writeByte(EE_SNAKE_SCORES + i, 0xFF);
-    EEPROM.writeByte(EE_TETRIS_SCORES + i, 0xFF);
-    EEPROM.writeByte(EE_TEFMAN_SCORES + i, 0xFF);
-    EEPROM.writeByte(EE_INVADERS_SCORES + i, 0xFF);
-    EEPROM.writeByte(EE_TEFBROS_SCORES + i, 0xFF);
-    EEPROM.writeByte(EE_RDSQUIZ_SCORES + i, 0xFF);
-  }
-  EEPROM.writeByte(EE_BYTE_GAMES_MUSIC, 1);
   EEPROM.writeByte(EE_BYTE_CHECKBYTE, EE_CHECKBYTE_VALUE);
   EEPROM.writeUInt(EE_UINT16_FREQUENCY_FM, 10000);
   EEPROM.writeUInt(EE_UINT16_FREQUENCY_OIRT, FREQ_FM_OIRT_START);
@@ -5934,7 +5905,7 @@ void deepSleep() {
 #endif
 }
 
-// The EiBi download needs heap that the main screen sprites occupy; the popup only uses OneBigLineSprite.
+// Slideshow needs heap that the main screen sprites occupy; the popup only uses OneBigLineSprite.
 void ReleaseMainSprites() {
   FrequencySprite.unloadFont();
   FrequencySprite.deleteSprite();

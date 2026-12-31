@@ -10,7 +10,7 @@
 
 // A custom theme is a palette: the 22 colour roles of doTheme() plus the 10 smooth colours
 // that are derived from them. The palette starts as a copy of a factory theme, every role can
-// then be set to one of 96 swatches or to any RGB value. The editor is modal, like the games:
+// then be set to one of 96 swatches or to any RGB value. The editor is modal:
 // it polls the keys itself and returns to the menu when done. Its own chrome keeps fixed
 // colours so the preview is the only place where the theme shows.
 

@@ -124,7 +124,6 @@ extern byte mempionly;
 extern byte memstartpos;
 extern byte memstoppos;
 extern byte menuitem;
-extern void OpenGames();
 extern void AboutTick();
 extern byte menupage;
 extern byte MSold;

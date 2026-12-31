@@ -316,17 +316,11 @@
 #define EE_UINT16_WIFI_SUBNET         2296
 #define EE_BYTE_ARS_DISPLAY           2301
 #define EE_BYTE_NTPOFFSET_MIN         2302
-#define EE_SNAKE_SCORES               2303  // 5 x (2 bytes score, 3 letters, 1 spare)
-#define EE_TETRIS_SCORES              2335
-#define EE_TEFMAN_SCORES              2367
-#define EE_INVADERS_SCORES            2399
+// 2303..2495: former game high-score area; left reserved so no other EEPROM address moves
 #define EE_BYTE_PISQUELCH             2431
 #define EE_BYTE_EONTA                 2432
 #define EE_BYTE_FIXEDSQUELCH          2433
 #define EE_BYTE_SQUELCHLEVEL          2434
-#define EE_TEFBROS_SCORES             2435  // 5 x 6 bytes
-#define EE_BYTE_GAMES_MUSIC           2465
-#define EE_RDSQUIZ_SCORES             2466  // 5 x 6 bytes
 // The air band is stored behind everything else, so nothing moves in radios that are already in use
 #define EE_BYTE_AIRSTEPSIZE           2496
 #define EE_UINT16_FREQUENCY_AIR       2497  // 4 bytes

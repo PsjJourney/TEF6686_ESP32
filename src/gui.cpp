@@ -5,7 +5,6 @@
 #include "rds.h"
 #include "constants.h"
 #include "audiocues.h"
-#include "eibi.h"
 #include "cw.h"
 #include "splash.h"
 #include "Tuner_Interface.h"
@@ -1797,12 +1796,6 @@ void ShowOneLine(byte position, byte item, bool selected) {
 
     case 9:
       switch (menupage) {
-        case INDEX:
-          FullLineSprite.setTextDatum(TC_DATUM);
-          FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
-          FullLineSprite.drawString(removeNewline(textUI(386)), 152, 2);
-          break;
-
         case MAINSETTINGS:
           FullLineSprite.setTextDatum(TL_DATUM);
           FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
@@ -1816,16 +1809,6 @@ void ShowOneLine(byte position, byte item, bool selected) {
             case 2: FullLineSprite.drawString(textUI(48), 298, 2); break;
             case 3: FullLineSprite.drawString(textUI(300), 298, 2); break;
           }
-          break;
-
-        case AMSETTINGS:
-          FullLineSprite.setTextDatum(TL_DATUM);
-          FullLineSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
-          FullLineSprite.drawString(removeNewline(textUI(352)), 6, 2);
-
-          FullLineSprite.setTextDatum(TR_DATUM);
-          FullLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
-          FullLineSprite.drawString(EibiSeason(), 298, 2);
           break;
 
         case DISPLAYSETTINGS:
@@ -2895,12 +2878,6 @@ void ShowOneButton(byte item, bool selected) {
 
     case 9:
       switch (menupage) {
-        case INDEX:
-          PSSprite.setTextDatum(TC_DATUM);
-          PSSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
-          PSSprite.drawString(shortLine(removeNewline(textUI(386))), 75, 8);
-          break;
-
         case MAINSETTINGS:
           PSSprite.setTextDatum(TC_DATUM);
           PSSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
@@ -2913,16 +2890,6 @@ void ShowOneButton(byte item, bool selected) {
             case 2: PSSprite.drawString(textUI(48), 75, 15); break;
             case 3: PSSprite.drawString(textUI(300), 75, 15); break;
           }
-          break;
-
-        case AMSETTINGS:
-          PSSprite.setTextDatum(TC_DATUM);
-          PSSprite.setTextColor(ActiveColor, ActiveColorSmooth, false);
-          PSSprite.drawString(shortLine(removeNewline(textUI(352))), 75, 1);
-
-          PSSprite.setTextDatum(TR_DATUM);
-          PSSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
-          PSSprite.drawString(EibiSeason(), 73, 15);
           break;
 
         case DISPLAYSETTINGS:
@@ -3448,7 +3415,6 @@ void BuildDisplay() {
   xPos5 = 0;
   MPold = 99;
   USold = 99;
-  EibiInvalidate();
   CWInvalidate();
 }
 
@@ -3488,17 +3454,6 @@ static void ClearPromptToggle() {
   if (cleardone) return;
   clearconfirm = !clearconfirm;
   OneBigLineSprite.drawString(textUI(clearconfirm ? 345 : 344), 135, 0);
-  OneBigLineSprite.pushSprite(24, 118);
-}
-
-static void EibiProgress(byte percent) {                 // value row of the EiBi download popup
-  switch (ThemeBase()) {
-    case 7: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground_wo); break;
-    default: OneBigLineSprite.pushImage(-11, -88, 292, 170, popupbackground); break;
-  }
-  OneBigLineSprite.setTextColor(PrimaryColor, PrimaryColorSmooth, false);
-  OneBigLineSprite.setTextDatum(TC_DATUM);
-  OneBigLineSprite.drawString(String(textUI(353)) + " " + String(percent) + "%", 135, 0);
   OneBigLineSprite.pushSprite(24, 118);
 }
 
@@ -3583,7 +3538,6 @@ static bool CueMenuValue(byte previousAudiofeedback) {
         case ITEM1: return CueMenuToggle(softmuteam);
         case ITEM4: return CueMenuToggle(showSWMIBand);
         case ITEM8: return CueMenuChoice(lwmwstepsize, 2);  // 9, 10 kHz
-        case ITEM10: return CueMenuChoice(clearconfirm, 2);
       }
       break;
     case CONNECTIVITY:
@@ -4524,10 +4478,6 @@ void MenuUpDown(bool dir) {
             OneBigLineSprite.drawString(String(amscansens, DEC), 135, 0);
             OneBigLineSprite.pushSprite(24, 118);
             break;
-
-          case ITEM10:
-            ClearPromptToggle();
-            break;
         }
         break;
 
@@ -4910,8 +4860,6 @@ void DoMenu() {
           case ITEM7: target = CONNECTIVITY; break;
           case ITEM8: target = DXMODE; break;
           case ITEM9: target = AUTOMEM; break;
-
-          case ITEM10: OpenGames(); break;
         }
         if (target != INDEX) {
           menupage = target;
@@ -5507,10 +5455,6 @@ void DoMenu() {
             OneBigLineSprite.drawString(String(amscansens, DEC), 135, 0);
             OneBigLineSprite.pushSprite(24, 118);
             break;
-
-          case ITEM10:
-            ClearPromptOpen(352);
-            break;
         }
         break;
 
@@ -5858,38 +5802,6 @@ void DoMenu() {
       ClearPopupOK(240, 36);
       return;
     }
-    if (menupage == AMSETTINGS && menuoption == ITEM10 && clearconfirm && !cleardone) {
-      cleardone = true;
-      cueConfirm();
-      ClearPopupRedraw(352);
-      EibiProgress(0);
-      ReleaseMainSprites();
-      bool ok = EibiDownload(EibiProgress);
-      RestoreMainSprites();
-      ClearPopupRedraw(352);
-      if (ok) {
-        OneBigLineSprite.drawString(EibiSeason(), 135, 0);
-        OneBigLineSprite.pushSprite(24, 118);
-        switch (ThemeBase()) {
-          case 7: OneBigLineSprite.pushImage(-11, -118, 292, 170, popupbackground_wo); break;
-          default: OneBigLineSprite.pushImage(-11, -118, 292, 170, popupbackground); break;
-        }
-        OneBigLineSprite.drawString(EibiUpdated(), 135, 0);
-        OneBigLineSprite.pushSprite(24, 148);
-        ClearPopupOK(240, 36);
-      } else {
-        OneBigLineSprite.drawString(textUI(354), 135, 0);
-        OneBigLineSprite.pushSprite(24, 118);
-        switch (ThemeBase()) {
-          case 7: OneBigLineSprite.pushImage(-11, -118, 292, 170, popupbackground_wo); break;
-          default: OneBigLineSprite.pushImage(-11, -118, 292, 170, popupbackground); break;
-        }
-        OneBigLineSprite.drawString("Error " + String(EibiLastError()) + " " + (EibiErrorDetail().length() ? EibiErrorDetail() : String(EibiFreeBytes() / 1024) + " KB free"), 135, 0);
-        OneBigLineSprite.pushSprite(24, 148);
-        ClearPopupOK(240, 36);
-      }
-      return;
-    }
     if (menupage == CONNECTIVITY && menuoption == ITEM2) {
       tryWiFi();
     }
@@ -5900,7 +5812,7 @@ void DoMenu() {
       return;
     }
 
-    bool prompt = (menupage == DXMODE && menuoption == ITEM10) || (menupage == AUTOMEM && menuoption == ITEM9) || (menupage == AMSETTINGS && menuoption == ITEM10);
+    bool prompt = (menupage == DXMODE && menuoption == ITEM10) || (menupage == AUTOMEM && menuoption == ITEM9);
     if (prompt && !clearconfirm) cueBack(); else cueConfirm();                 // Answering No closes without doing anything
     menuopen = false;
     if (scanstart >= scanstop) scanstart = scanstop - 1;

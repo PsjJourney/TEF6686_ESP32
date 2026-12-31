@@ -1,7 +1,6 @@
 #include "cw.h"
 #include "gui.h"
 #include "comms.h"
-#include "eibi.h"
 #include "constants.h"
 #include "TEF668X.h"
 #include "Tuner_Interface.h"
@@ -73,7 +72,6 @@ static void restoreBoxes() {
   PIold = " ";
   rdsreset = true;                                                  // The error bars and the radiotext row
   rdsflagreset = false;
-  EibiInvalidate();
   shown = false;
 }
 

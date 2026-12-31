@@ -3,7 +3,7 @@
 
 // [number of languages][number of texts]
 
-static const char* const myLanguage[23][387] PROGMEM = {
+static const char* const myLanguage[23][386] PROGMEM = {
   { "English", // English
     "Rotary direction changed", // 1
     "Please release button", // 2
@@ -364,8 +364,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Fixed", // 357
     "Scanning spectrum", "Free", // 358-359
     "Theme editor", "Save", "Reset", "Base", "New", "Edit", "Delete", "General", "Frequency", "Signal", "Indicators", "Primary", "Secondary", "Frame", "Inactive", "Background", "Active", "High", "Low", "Dropout", "Palette", "Discard", "Empty", "Name", // 360-383
-    "method", "lists", // 384-385
-    "Games" // 386
+    "method", "lists" // 384-385
   },
 
   { "Nederlands", // Dutch
@@ -728,8 +727,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Vast", // 357
     "Spectrum scannen", "Vrij", // 358-359
     "Thema bewerken", "Opslaan", "Herstel", "Basis", "Nieuw", "Bewerken", "Verwijderen", "Algemeen", "Frequentie", "Signaal", "Indicatoren", "Primair", "Secundair", "Kader", "Inactief", "Achtergrond", "Actief", "Hoog", "Laag", "Uitval", "Palet", "Negeren", "Leeg", "Naam", // 360-383
-    "methode", "lijsten", // 384-385
-    "Spellen" // 386
+    "methode", "lijsten" // 384-385
   },
 
   { "Polski", // Polish
@@ -1092,8 +1090,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Stały", // 357
     "Skanowanie widma", "Wolne", // 358-359
     "Edytor motywu", "Zapisz", "Resetuj", "Baza", "Nowy", "Edytuj", "Usuń", "Ogólne", "Częstotliwość", "Sygnał", "Wskaźniki", "Główny", "Dodatkowy", "Ramka", "Nieaktywny", "Tło", "Aktywny", "Wysoki", "Niski", "Zanik", "Paleta", "Odrzuć", "Puste", "Nazwa", // 360-383
-    "metoda", "list", // 384-385
-    "Gry" // 386
+    "metoda", "list" // 384-385
   },
 
   { "Hrvatski", // Croatian
@@ -1456,8 +1453,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Fiksno", // 357
     "Skeniranje spektra", "Slobodno", // 358-359
     "Uredi temu", "Spremi", "Vrati", "Osnova", "Nova", "Uredi", "Izbriši", "Opće", "Frekvencija", "Signal", "Pokazatelji", "Glavna", "Sporedna", "Okvir", "Neaktivno", "Pozadina", "Aktivno", "Visoko", "Nisko", "Gubitak", "Paleta", "Odbaci", "Prazno", "Naziv", // 360-383
-    "metoda", "popisa", // 384-385
-    "Igre" // 386
+    "metoda", "popisa" // 384-385
   },
 
   { "Ελληνικά", // Greek
@@ -1820,8 +1816,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Σταθερό", // 357
     "Σάρωση φάσματος", "Ελεύθερη", // 358-359
     "Επεξεργασία θέματος", "Αποθήκευση", "Επαναφορά", "Βάση", "Δημιουργία", "Επεξεργασία", "Διαγραφή", "Γενικά", "Συχνότητα", "Σήμα", "Ενδείξεις", "Πρωτεύον", "Δευτερεύον", "Πλαίσιο", "Ανενεργό", "Φόντο", "Ενεργό", "Υψηλό", "Χαμηλό", "Απώλεια", "Παλέτα", "Απόρριψη", "Κενό", "Όνομα", // 360-383
-    "μέθοδος", "λίστες", // 384-385
-    "Παιχνίδια" // 386
+    "μέθοδος", "λίστες" // 384-385
   },
 
   { "Română", // Romanian
@@ -2184,8 +2179,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Fix", // 357
     "Scanare spectru", "Liber", // 358-359
     "Editor de teme", "Salvare", "Resetare", "Bază", "Nou", "Editare", "Ștergere", "General", "Frecvență", "Semnal", "Indicatori", "Principal", "Secundar", "Cadru", "Inactiv", "Fundal", "Activ", "Ridicat", "Scăzut", "Pierdere", "Paletă", "Renunță", "Liber", "Nume", // 360-383
-    "metoda", "liste", // 384-385
-    "Jocuri" // 386
+    "metoda", "liste" // 384-385
   },
 
   { "Deutsch", // German
@@ -2548,8 +2542,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Fest", // 357
     "Spektrum scannen", "Frei", // 358-359
     "Design bearbeiten", "Speichern", "Zurücksetzen", "Basis", "Neu", "Bearbeiten", "Löschen", "Allgemein", "Frequenz", "Signal", "Anzeigen", "Primär", "Sekundär", "Rahmen", "Inaktiv", "Hintergrund", "Aktiv", "Hoch", "Niedrig", "Ausfall", "Palette", "Verwerfen", "Leer", "Name", // 360-383
-    "Methode", "Listen", // 384-385
-    "Spiele" // 386
+    "Methode", "Listen" // 384-385
   },
 
   { "Čeština", // Czech
@@ -2912,8 +2905,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Pevná", // 357
     "Skenování spektra", "Volné", // 358-359
     "Editor motivu", "Uložit", "Obnovit", "Základ", "Nové", "Upravit", "Smazat", "Obecné", "Frekvence", "Signál", "Indikátory", "Hlavní", "Vedlejší", "Rám", "Neaktivní", "Pozadí", "Aktivní", "Vysoká", "Nízká", "Výpadek", "Paleta", "Zahodit", "Volné", "Název", // 360-383
-    "metoda", "seznamů", // 384-385
-    "Hry" // 386
+    "metoda", "seznamů" // 384-385
   },
 
   { "Magyar", // Hungarian
@@ -3276,8 +3268,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Rögzített", // 357
     "Spektrum pásztázása", "Szabad", // 358-359
     "Témaszerkesztő", "Mentés", "Visszaállít", "Alap", "Új", "Szerkesztés", "Törlés", "Általános", "Frekvencia", "Jel", "Kijelzők", "Elsődleges", "Másodlagos", "Keret", "Inaktív", "Háttér", "Aktív", "Magas", "Alacsony", "Kimaradás", "Paletta", "Elvetés", "Üres", "Név", // 360-383
-    "módszer", "lista", // 384-385
-    "Játékok" // 386
+    "módszer", "lista" // 384-385
   },
 
   { "Français", // French
@@ -3640,8 +3631,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Fixe", // 357
     "Balayage du spectre", "Libre", // 358-359
     "Éditeur de thème", "Enregistrer", "Réinitialiser", "Base", "Créer", "Modifier", "Supprimer", "Général", "Fréquence", "Signal", "Indicateurs", "Principal", "Secondaire", "Cadre", "Inactif", "Fond", "Actif", "Haut", "Bas", "Perte", "Palette", "Annuler", "Vide", "Nom", // 360-383
-    "méthode", "listes", // 384-385
-    "Jeux" // 386
+    "méthode", "listes" // 384-385
   },
 
   { "Български", // Bulgarian
@@ -4004,8 +3994,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Фиксирано", // 357
     "Сканиране на спектъра", "Свободно", // 358-359
     "Редактор на тема", "Запази", "Нулирай", "Основа", "Нов", "Промяна", "Изтриване", "Общи", "Честота", "Сигнал", "Индикатори", "Основен", "Вторичен", "Рамка", "Неактивно", "Фон", "Активно", "Високо", "Ниско", "Загуба", "Палитра", "Отказ", "Празно", "Име", // 360-383
-    "метод", "списъка", // 384-385
-    "Игри" // 386
+    "метод", "списъка" // 384-385
   },
 
   { "Русский", // Russian
@@ -4368,8 +4357,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Фикс.", // 357
     "Обзор спектра", "Свободно", // 358-359
     "Редактор темы", "Сохранить", "Сброс", "Основа", "Создать", "Изменить", "Удалить", "Общие", "Частота", "Сигнал", "Индикаторы", "Основной", "Вторичный", "Рамка", "Неактивный", "Фон", "Активный", "Высокий", "Низкий", "Потеря", "Палитра", "Отменить", "Пусто", "Имя", // 360-383
-    "метод", "списков", // 384-385
-    "Игры" // 386
+    "метод", "списков" // 384-385
   },
 
   { "Українська", // Ukranian
@@ -4732,8 +4720,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Фіксований", // 357
     "Огляд спектра", "Вільно", // 358-359
     "Редактор теми", "Зберегти", "Скинути", "Основа", "Створити", "Змінити", "Видалити", "Загальні", "Частота", "Сигнал", "Індикатори", "Основний", "Додатковий", "Рамка", "Неактивний", "Тло", "Активний", "Високий", "Низький", "Втрата", "Палітра", "Відкинути", "Вільно", "Назва", // 360-383
-    "метод", "списків", // 384-385
-    "Ігри" // 386
+    "метод", "списків" // 384-385
   },
 
   { "Italiano", // Italian
@@ -5096,8 +5083,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Fisso", // 357
     "Scansione spettro", "Libera", // 358-359
     "Editor tema", "Salva", "Ripristina", "Base", "Crea", "Modifica", "Elimina", "Generale", "Frequenza", "Segnale", "Indicatori", "Principale", "Secondario", "Cornice", "Inattivo", "Sfondo", "Attivo", "Alto", "Basso", "Perdita", "Tavolozza", "Scarta", "Vuoto", "Nome", // 360-383
-    "metodo", "liste", // 384-385
-    "Giochi" // 386
+    "metodo", "liste" // 384-385
   },
 
   { "Simplified Chinese", // Simplified Chinese
@@ -5460,8 +5446,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "固定", // 357
     "扫描频谱", "自由", // 358-359
     "主题编辑", "保存", "重置", "原始", "新增", "编辑", "删除", "通用", "频率", "信号", "指示器", "主色", "次色", "边线", "未选中", "底色", "选中", "高", "低", "失落", "调色", "取消", "空", "名称", // 360-383
-    "方法", "个列表", // 384-385
-    "游戏" // 386
+    "方法", "个列表" // 384-385
   },
 
   { "Norsk", // Norwegian
@@ -5824,8 +5809,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Fast", // 357
     "Skanner spektrum", "Fri", // 358-359
     "Rediger tema", "Lagre", "Nullstill", "Base", "Ny", "Rediger", "Slett", "Generelt", "Frekvens", "Signal", "Indikatorer", "Primær", "Sekundær", "Ramme", "Inaktiv", "Bakgrunn", "Aktiv", "Høy", "Lav", "Bortfall", "Palett", "Forkast", "Tom", "Navn", // 360-383
-    "metode", "lister", // 384-385
-    "Spill" // 386
+    "metode", "lister" // 384-385
   },
 
   { "Español", // Spanish
@@ -6188,8 +6172,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Fijo", // 357
     "Barrido de espectro", "Libre", // 358-359
     "Editor de temas", "Guardar", "Restablecer", "Base", "Crear", "Editar", "Eliminar", "General", "Frecuencia", "Señal", "Indicadores", "Principal", "Secundario", "Marco", "Inactivo", "Fondo", "Activo", "Alto", "Bajo", "Pérdida", "Paleta", "Descartar", "Vacío", "Nombre", // 360-383
-    "método", "listas", // 384-385
-    "Juegos" // 386
+    "método", "listas" // 384-385
   },
 
   { "Português", // Portuguese
@@ -6552,8 +6535,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Fixo", // 357
     "Varrimento do espectro", "Livre", // 358-359
     "Editar tema", "Guardar", "Repor", "Base", "Criar", "Editar", "Eliminar", "Geral", "Frequência", "Sinal", "Indicadores", "Principal", "Secundário", "Moldura", "Inativo", "Fundo", "Ativo", "Alto", "Baixo", "Perda", "Paleta", "Descartar", "Vazio", "Nome", // 360-383
-    "método", "listas", // 384-385
-    "Jogos" // 386
+    "método", "listas" // 384-385
   },
 
   { "Srpski", // Serbian
@@ -6916,8 +6898,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Fiksno", // 357
     "Skeniranje spektra", "Slobodno", // 358-359
     "Uredi temu", "Sačuvaj", "Vrati", "Osnova", "Nova", "Uredi", "Obriši", "Opšte", "Frekvencija", "Signal", "Indikatori", "Glavna", "Sporedna", "Okvir", "Neaktivno", "Pozadina", "Aktivno", "Visoko", "Nisko", "Gubitak", "Paleta", "Odbaci", "Prazno", "Naziv", // 360-383
-    "metoda", "lista", // 384-385
-    "Igre" // 386
+    "metoda", "lista" // 384-385
   },
 
   { "Suomi", // Finnish
@@ -7280,8 +7261,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Kiinteä", // 357
     "Spektrin haku", "Vapaa", // 358-359
     "Teemaeditori", "Tallenna", "Palauta", "Pohja", "Uusi", "Muokkaa", "Poista", "Yleiset", "Taajuus", "Signaali", "Ilmaisimet", "Pääväri", "Toissijainen", "Kehys", "Ei käytössä", "Tausta", "Aktiivinen", "Korkea", "Matala", "Katkos", "Paletti", "Hylkää", "Tyhjä", "Nimi", // 360-383
-    "menetelmä", "listaa", // 384-385
-    "Pelit" // 386
+    "menetelmä", "listaa" // 384-385
   },
 
   { "Dansk", // Danish
@@ -7644,8 +7624,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Fast", // 357
     "Scanner spektrum", "Fri", // 358-359
     "Rediger tema", "Gem", "Nulstil", "Basis", "Ny", "Rediger", "Slet", "Generelt", "Frekvens", "Signal", "Indikatorer", "Primær", "Sekundær", "Ramme", "Inaktiv", "Baggrund", "Aktiv", "Høj", "Lav", "Udfald", "Palet", "Kassér", "Tom", "Navn", // 360-383
-    "metode", "lister", // 384-385
-    "Spil" // 386
+    "metode", "lister" // 384-385
   },
 
   { "Svenska", // Swedish
@@ -8008,8 +7987,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Fast", // 357
     "Skannar spektrum", "Fri", // 358-359
     "Redigera tema", "Spara", "Återställ", "Bas", "Ny", "Redigera", "Ta bort", "Allmänt", "Frekvens", "Signal", "Indikatorer", "Primär", "Sekundär", "Ram", "Inaktiv", "Bakgrund", "Aktiv", "Hög", "Låg", "Bortfall", "Palett", "Förkasta", "Tom", "Namn", // 360-383
-    "metod", "listor", // 384-385
-    "Spel" // 386
+    "metod", "listor" // 384-385
   },
 
   { "Gaeilge", // Irish
@@ -8372,8 +8350,7 @@ static const char* const myLanguage[23][387] PROGMEM = {
     "Socraithe", // 357
     "Speictream á scanadh", "Saor", // 358-359
     "Eagarthóir téama", "Sábháil", "Athshocraigh", "Bonn", "Nua", "Cuir in eagar", "Scrios", "Ginearálta", "Minicíocht", "Comhartha", "Táscairí", "Príomhúil", "Tánaisteach", "Fráma", "Neamhghníomhach", "Cúlra", "Gníomhach", "Ard", "Íseal", "Caillteanas", "Pailéad", "Cuir ar ceal", "Folamh", "Ainm", // 360-383
-    "modh", "liosta", // 384-385
-    "Cluichí" // 386
+    "modh", "liosta" // 384-385
   }
 };
 #endif
