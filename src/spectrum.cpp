@@ -1,5 +1,6 @@
 #include <Preferences.h>
 #include <new>
+#include <WiFi.h>
 #include "LiveInput.h"
 #include "LiveCanvas.h"
 #include "cw.h"
@@ -161,6 +162,7 @@ extern bool FMTuned();
 extern bool FineActive();
 extern bool AirHundredHz();
 extern bool seek;
+extern bool wifi;
 extern byte LiveLook;
 extern void CycleLivePalette();
 extern const char *BWLabelAM(byte filter);
@@ -409,6 +411,7 @@ bool SpectrumLive() { return liveOpen || (!spectrumvisible && Eligible()); }
 void LiveStatus(bool samples) {
   Serial.printf("@RF " VERSION " tef=%u band=%u kHz=%u mode=%u active=%u waterfall=%u frames=%u error=%d",
                 TEF,band,frequency_AM,band>BAND_GAP?Demod():255,liveOpen,waterfall,LiveFrames(),LiveDisplayError());
+  Serial.printf(" wifi=%u conn=%d", wifi ? 1u : 0u, (int)WiFi.status());
   if (TEF == 205) Serial.printf(" rings=%08lx", (unsigned long)LivePointers());
   if (view && view->plot.valid()) {
     Serial.printf(" center=%ld hz2=%u sign=%d",long(view->block.centerHz),view->block.twiceRate,view->block.inverted?-1:1);
