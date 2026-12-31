@@ -207,23 +207,31 @@ class Hub:
         import serial
         port = serial.Serial()
         port.port, port.baudrate, port.timeout, port.dtr, port.rts = self.o.com, 115200, 0.02, False, False
-        port.open()
-        port.set_buffer_size(rx_size=65536)
-        port.reset_input_buffer()
-        port.write(b"\n~A%d\n" % baud)
-        answer, end = b"", time.time() + 2
-        while time.time() < end and b"~A\n" not in answer and b"~N\n" not in answer:
-            answer += port.read(256)
-        sound = b"~A\n" in answer
-        if sound:
-            port.baudrate = baud
-        elif b"~N\n" in answer:
-            print("Le son est eteint dans la radio : menu Audio -> Audio USB. Le RDS marche quand meme.", flush=True)
-        else:
+        try:
+            port.open()
+            # Optional Windows API; macOS/Linux use the driver's default buffers.
+            set_buffer_size = getattr(port, "set_buffer_size", None)
+            if callable(set_buffer_size):
+                set_buffer_size(rx_size=65536)
+            port.reset_input_buffer()
+            port.write(b"\n~A%d\n" % baud)
+            answer, end = b"", time.time() + 2
+            while time.time() < end and b"~A\n" not in answer and b"~N\n" not in answer:
+                answer += port.read(256)
+            sound = b"~A\n" in answer
+            if sound:
+                port.baudrate = baud
+            elif b"~N\n" in answer:
+                print("Le son est eteint dans la radio : menu Audio -> Audio USB. Le RDS marche quand meme.", flush=True)
+            else:
+                port.close()
+                return None, False
+            port.write(b"x\n")
+            return port, sound
+        except Exception:
+            # The reconnect loop does not own the port until connect() returns.
             port.close()
-            return None, False
-        port.write(b"x\n")
-        return port, sound
+            raise
 
     def serial_loop(self):
         import serial
@@ -353,6 +361,12 @@ class Hub:
                 print("  ".join(f"{k} {v}" for k, v in self.stats.items()), f" programmes {len(self.clients)}", flush=True)
         except KeyboardInterrupt:
             pass
+        # Stop requesting samples before shutting down their source. Otherwise
+        # the final wait drains the buffer and counts a spurious playback gap.
+        if self.out:
+            self.out.stop()
+            self.out.close()
+            self.out = None
         self.send(b"X\n~Z\n")
         time.sleep(0.2)
 

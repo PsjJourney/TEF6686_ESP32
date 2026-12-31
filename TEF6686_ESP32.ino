@@ -796,8 +796,10 @@ void setup() {
   AudioLoad();
   wifiKept = wifi;
   if (BtMode()) wifi = false;                                                                   // Stays as it was in the settings
-  if (audioUsb) Serial.setTxBufferSize(4096);
+  Serial.end();                                                                                // The early diagnostic port must stop before resizing its TX buffer
+  const size_t serialTxBuffer = Serial.setTxBufferSize(audioUsb ? 4096 : 0);
   if (USBmode) Serial.begin(19200); else Serial.begin(115200);
+  if (audioUsb) Serial.printf("[audio] USB TX buffer=%u bytes\n", (unsigned)serialTxBuffer);
   Serial.setTimeout(100);                                                                       // readStringUntil() waits at most 100 ms for a line end
 
   switch (esp_reset_reason()) {                                                                 // Diagnostics (issue #988)

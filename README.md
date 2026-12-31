@@ -2,6 +2,7 @@
 
 在原有中文台表/Web 管理分支上合并 SuperOmega v1.0（`2e84484`），保留 99 个槽位及可靠保存。
 构建方式、音频硬件限制和验证方法见 [集成说明](docs/superomega-integration.md)。
+USB 电脑端接收脚本、依赖安装与日志解释见 [USB 音频使用说明](docs/usb-audio.md)。
 下方 SuperOmega 性能数字及模拟器验证记录来自上游，不代表本合并版本的实测结果。
 
 # TEF6686_ESP32 SuperOmega v1.0

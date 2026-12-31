@@ -19,6 +19,46 @@ def run_cpp(source):
 
 
 class SuperOmegaMergeTest(unittest.TestCase):
+    def test_usb_audio_buffer_after_early_boot_logging(self):
+        source = (ROOT / 'TEF6686_ESP32.ino').read_text()
+        start = source.index('  AudioLoad();', source.index('void setup()'))
+        configure = source[start:source.index('  Serial.setTimeout(', start)]
+        run_cpp(r'''
+#include <cassert>
+#include <cstddef>
+bool audioUsb, USBmode, wifi, wifiKept;
+void AudioLoad() {}
+bool BtMode() { return false; }
+struct SerialPort {
+  bool running = true; // setup() already started the port for storage diagnostics
+  size_t capacity = 0;
+  unsigned baud = 115200;
+  void end() { running = false; }
+  size_t setTxBufferSize(size_t n) {
+    if (running) return 0; // HardwareSerial refuses resizing an active UART
+    return capacity = n;
+  }
+  void begin(unsigned n) { running = true; baud = n; }
+  void printf(const char *, ...) {}
+} Serial;
+void configure() {
+''' + configure + r'''
+}
+int main() {
+  for (int audio = 0; audio < 2; ++audio) {
+    for (int legacy = 0; legacy < 2; ++legacy) {
+      Serial = SerialPort{};
+      audioUsb = audio;
+      USBmode = legacy;
+      configure();
+      assert(Serial.running);
+      assert(Serial.capacity == (audio ? 4096u : 0u));
+      assert(Serial.baud == (legacy ? 19200u : 115200u));
+    }
+  }
+}
+''')
+
     def test_local_name_reaches_display(self):
         source = (ROOT / 'src/rds.cpp').read_text()
         start = source.index('      bool push = !screenmute;', source.index('void showPS()'))
