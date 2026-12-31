@@ -2,6 +2,7 @@
 .vscode/
 .workbuddy/
 firmware/
+.flash-backups/
 __pycache__/
 *.pyc
 TEF6686_ESP32.ino.cpp

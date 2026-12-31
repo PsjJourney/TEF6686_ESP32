@@ -72,6 +72,7 @@ if [ -z "$PORT" ]; then
 fi
 
 echo "=== Flashing $FW -> $PORT (115200) ==="
+echo "将核对设备分区；需要扩容 NVS 时先备份并校验原有设置。"
 echo "出现 'Waiting ... bootloader' 时：按住 BOOT → 点按 RST → 松开 RST → 保持 BOOT 约 2 秒"
 echo "出现 'Board detected, starting flash.' 后再松开 BOOT"
 CMD=("$PIO_PY" tools/build.py "$ENV_NAME" --upload-only --port "$PORT" --wait 120)

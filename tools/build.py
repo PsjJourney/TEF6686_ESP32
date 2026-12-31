@@ -25,6 +25,8 @@ import sys
 import time
 from pathlib import Path
 
+from flash_layout import flash_existing
+
 ROOT = Path(__file__).resolve().parent.parent
 INI = ROOT / "platformio.ini"
 
@@ -49,7 +51,7 @@ def find_pio():
 def find_pio_python(pio):
     """Python interpreter from the PlatformIO penv (has pyserial for esptool)."""
     if pio:
-        sibling = Path(pio).parent / ("python.exe" if os.name == "nt" else "python")
+        sibling = Path(pio).resolve().parent / ("python.exe" if os.name == "nt" else "python")
         if sibling.is_file():
             return str(sibling)
     return sys.executable
@@ -258,41 +260,40 @@ def main():
             if not release(env, build_dir, args.dry_run):
                 return 1
         if upload:
-            if args.upload_only:
-                # Flash the existing firmware.bin directly with esptool: no SCons rebuild.
-                esp = find_esptool()
-                fw = build_dir / env / "firmware.bin"
-                if not esp or not fw.is_file():
-                    print("ERROR: esptool.py or %s not found; build first" % fw, file=sys.stderr)
-                    return 2
-                board = cfg.get("env:" + env, "board", fallback="")
-                chip = "esp32s3" if "s3" in board else "esp32"
-                cmd = [find_pio_python(pio), esp, "--chip", chip]
-                if args.port:
-                    cmd += ["--port", args.port]
-                if args.wait > 0 and not args.dry_run:
-                    probe = cmd + ["chip_id"]
-                    deadline = time.monotonic() + args.wait
-                    print("Waiting up to %d s for ESP32 bootloader on %s ..."
-                          % (args.wait, args.port or "auto"), flush=True)
-                    while True:
-                        if subprocess.run(probe, cwd=str(ROOT),
-                                          stdout=subprocess.DEVNULL,
-                                          stderr=subprocess.DEVNULL).returncode == 0:
-                            print("Board detected, starting flash.", flush=True)
-                            break
-                        if time.monotonic() >= deadline:
-                            print("ERROR: board did not respond within %d s. "
-                                  "Hold BOOT and press RST, or reconnect USB."
-                                  % args.wait, file=sys.stderr)
-                            return 1
-                        time.sleep(2)
-                cmd += ["write_flash", "0x10000", str(fw)]
-            else:
-                cmd = [pio, "run", "-e", env, "-t", "upload"]
-                if args.port:
-                    cmd += ["--upload-port", args.port]
-            if run(cmd, args.dry_run) != 0:
+            # Check the on-device layout as well: app-only flashing would leave
+            # old devices using the undersized NVS partition forever.
+            esp = find_esptool()
+            fw = build_dir / env / "firmware.bin"
+            if not esp or not fw.is_file():
+                print("ERROR: esptool.py or %s not found; build first" % fw, file=sys.stderr)
+                return 2
+            board = cfg.get("env:" + env, "board", fallback="")
+            chip = "esp32s3" if "s3" in board else "esp32"
+            cmd = [find_pio_python(pio), esp, "--chip", chip]
+            if args.port:
+                cmd += ["--port", args.port]
+            if args.wait > 0 and not args.dry_run:
+                probe = cmd + ["chip_id"]
+                deadline = time.monotonic() + args.wait
+                print("Waiting up to %d s for ESP32 bootloader on %s ..."
+                      % (args.wait, args.port or "auto"), flush=True)
+                while True:
+                    if subprocess.run(probe, cwd=str(ROOT),
+                                      stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL).returncode == 0:
+                        print("Board detected, starting flash.", flush=True)
+                        break
+                    if time.monotonic() >= deadline:
+                        print("ERROR: board did not respond within %d s. "
+                              "Hold BOOT and press RST, or reconnect USB."
+                              % args.wait, file=sys.stderr)
+                        return 1
+                    time.sleep(2)
+            try:
+                flash_existing(cmd, fw, build_dir / env / "partitions.bin",
+                               ROOT / ".flash-backups" / env, args.dry_run)
+            except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                print("ERROR: %s" % exc, file=sys.stderr)
                 return 1
         if args.monitor:
             cmd = [pio, "device", "monitor", "-e", env]

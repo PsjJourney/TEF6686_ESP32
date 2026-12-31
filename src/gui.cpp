@@ -12,6 +12,7 @@
 #include <WiFi.h>
 #include <Wire.h>
 #include <EEPROM.h>
+#include "settings_storage.h"
 #include <cstring>
 
 // UTC offset of the clock: whole hours in NTPoffset, the minutes in NTPoffsetmin
@@ -4550,6 +4551,8 @@ void MenuUpDown(bool dir) {
 
           case ITEM2:
             wifi = !wifi;
+            EEPROM.writeByte(EE_BYTE_WIFI, wifi);                                              // Persist at once: a power cut or sleep before endMenu() must not lose it
+            CommitSettings(wifi ? "Wi-Fi on" : "Wi-Fi off", true);
 
             OneBigLineSprite.drawString((wifi ? textUI(31) : textUI(30)), 135, 0);
             OneBigLineSprite.pushSprite(24, 118);
@@ -5577,7 +5580,8 @@ void DoMenu() {
               EEPROM.writeUInt(EE_UINT16_WIFI_IP, wifiIP);
               EEPROM.writeUInt(EE_UINT16_WIFI_GATEWAY, wifiGateway);
               EEPROM.writeUInt(EE_UINT16_WIFI_SUBNET, wifiSubnet);
-              EEPROM.commit();
+              EEPROM.writeByte(EE_BYTE_WIFI, 1);                                              // Wi-Fi is switched on by the portal: keep it across a power cut
+              CommitSettings("Wi-Fi portal", true);
               UpdateFonts(0);
               wifi = true;
               tryWiFi();

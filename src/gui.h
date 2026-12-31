@@ -343,7 +343,7 @@ extern void ApplyScreenFlip(byte flipped);
 extern void ApplyArsDisplay(bool ars);
 extern void RunTouchCalibration();
 extern void WaitSetupControlsReleased();
-extern void DefaultSettings();
+extern bool DefaultSettings(bool preserveWiFi = false);
 // SSB / digital-mode helpers for the built-in browser remote
 extern bool finestep;
 extern bool agcFast;

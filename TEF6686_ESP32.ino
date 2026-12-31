@@ -3,6 +3,7 @@
 #include "soc/rtc_cntl_reg.h"
 #include <WiFiClient.h>
 #include <EEPROM.h>
+#include "src/settings_storage.h"
 #include <Wire.h>
 #include <math.h>
 #include <ESP32Time.h>              // https://github.com/fbiego/ESP32Time
@@ -557,8 +558,23 @@ void setup() {
 #endif
 
   setupmode = true;
-  EEPROM.begin(EE_TOTAL_CNT);
-  if (EEPROM.readByte(EE_BYTE_CHECKBYTE) != EE_CHECKBYTE_VALUE) DefaultSettings();
+  Serial.begin(115200);                                                                        // Storage diagnostics must work before USBmode is loaded
+  if (!BeginSettings(EE_TOTAL_CNT)) {
+    Serial.println("[settings] Startup stopped to protect saved settings; restart after checking storage");
+    Serial.flush();
+    for (;;) delay(1000);
+  }
+  const byte storedCheck = EEPROM.readByte(EE_BYTE_CHECKBYTE);
+  const byte storedWiFi = EEPROM.readByte(EE_BYTE_WIFI);
+  Serial.printf("[settings] boot marker=%u expected=%u wifi_raw=%u\n", storedCheck, EE_CHECKBYTE_VALUE, storedWiFi);
+  if (storedCheck != EE_CHECKBYTE_VALUE) {
+    Serial.println("[settings] Initializing defaults; retaining a valid Wi-Fi preference");
+    if (!DefaultSettings(true)) {
+      Serial.println("[settings] Startup stopped: could not save initialized settings");
+      Serial.flush();
+      for (;;) delay(1000);
+    }
+  }
 
   // An erased or new byte reads 0xFF and means enabled; existing settings are kept.
   // A build with ARS defined in the TFT_eSPI User_Setup keeps working: the panel type
@@ -604,7 +620,10 @@ void setup() {
   radio.rds.region = EEPROM.readByte(EE_BYTE_REGION);
   radio.underscore = EEPROM.readByte(EE_BYTE_RDS_UNDERSCORE);
   USBmode = EEPROM.readByte(EE_BYTE_USBMODE);
-  wifi = EEPROM.readByte(EE_BYTE_WIFI);
+  const byte restoredWiFi = EEPROM.readByte(EE_BYTE_WIFI);
+  wifi = restoredWiFi == 1;
+  if (restoredWiFi > 1) Serial.printf("[settings] Invalid Wi-Fi preference %u; using off\n", restoredWiFi);
+  Serial.printf("[settings] Wi-Fi restored=%u\n", wifi ? 1 : 0);
   subnetclient = EEPROM.readByte(EE_BYTE_SUBNETCLIENT);
   wifiStaticIP = (EEPROM.readByte(EE_BYTE_WIFI_STATICIP) == 1);
   wifiIP = EEPROM.readUInt(EE_UINT16_WIFI_IP);
@@ -762,6 +781,7 @@ void setup() {
     }
   }
 
+  Serial.flush();                                                                             // Finish boot diagnostics before selecting the saved protocol baud rate
   if (USBmode) Serial.begin(19200); else Serial.begin(115200);
   Serial.setTimeout(100);                                                                       // readStringUntil() waits at most 100 ms for a line end
 
@@ -2051,7 +2071,8 @@ void StoreFrequency() {
 #ifdef HAS_AIR_BAND
   EEPROM.writeUInt(EE_UINT16_FREQUENCY_AIR, frequency_AIR);
 #endif
-  EEPROM.commit();
+  EEPROM.writeByte(EE_BYTE_WIFI, wifi);                                                         // deepSleep() and WakeToSleep() save through here too
+  CommitSettings("frequency/Wi-Fi");
 }
 
 void LimitAMFrequency() {
@@ -5707,7 +5728,10 @@ void MuteScreen(bool setting) {
   }
 }
 
-void DefaultSettings() {
+bool DefaultSettings(bool preserveWiFi) {
+  // Automatic initialization retains only a valid boolean at the stable Wi-Fi
+  // address. Explicit factory resets still switch Wi-Fi off.
+  const byte defaultWiFi = preserveWiFi && EEPROM.readByte(EE_BYTE_WIFI) == 1 ? 1 : 0;
   EEPROM.writeByte(EE_BYTE_ARS_DISPLAY, 0);
   EEPROM.writeByte(EE_BYTE_CHECKBYTE, EE_CHECKBYTE_VALUE);
   EEPROM.writeUInt(EE_UINT16_FREQUENCY_FM, 10000);
@@ -5742,7 +5766,7 @@ void DefaultSettings() {
   EEPROM.writeByte(EE_BYTE_REGION, 0);
   EEPROM.writeByte(EE_BYTE_RDS_UNDERSCORE, 0);
   EEPROM.writeByte(EE_BYTE_USBMODE, 0);
-  EEPROM.writeByte(EE_BYTE_WIFI, 0);
+  EEPROM.writeByte(EE_BYTE_WIFI, defaultWiFi);
   EEPROM.writeByte(EE_BYTE_SUBNETCLIENT, 1);
   EEPROM.writeByte(EE_BYTE_WIFI_STATICIP, 0);
   EEPROM.writeUInt(EE_UINT16_WIFI_IP, 0);
@@ -5885,9 +5909,10 @@ void DefaultSettings() {
     }
   }
 
-  EEPROM.commit();
+  if (!CommitSettings("defaults", true)) return false;
 
   handleCreateNewLogbook();
+  return true;
 }
 
 // An anti-aliased pictogram: an 8-bit coverage mask blended with the background colour.
@@ -6226,7 +6251,7 @@ void endMenu() {
   EEPROM.writeByte(EE_BYTE_AUTODST, autoDST);
   EEPROM.writeByte(EE_BYTE_CLOCKAMPM, clockampm);
   EEPROM.writeUInt(EE_UINT16_PICTLOCK, radio.rds.PICTlock);
-  EEPROM.commit();
+  CommitSettings("menu/Wi-Fi");
   radio.rds.afreg = (af == 2);
   Serial.end();
   if (wifi) remoteip = IPAddress (WiFi.localIP()[0], WiFi.localIP()[1], WiFi.localIP()[2], subnetclient);
