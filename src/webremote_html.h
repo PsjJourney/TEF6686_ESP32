@@ -1090,6 +1090,9 @@ function cmd(c){
 }
 function set(k,v){return cmd('~SET '+k+' '+v)}
 function tg(k){return set(k,status&&status[k]?'0':'1')}
+function schedulePoll(ms){
+    clearTimeout(pollTimer);pollTimer=setTimeout(poll,ms);
+}
 async function poll(){
     try{
         const r=await fetch('/api/status',{cache:'no-store'});
