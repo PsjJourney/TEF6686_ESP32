@@ -9,6 +9,7 @@ void handleRemotePresets();
 void handleRemotePresetSave();
 void handleRemotePresetOptions();
 void handleStationCatalog();
+void handleStationRegion();
 void handleRemoteCmd();
 void handleRemoteMemoryPage();
 void handleRemoteConfigPage();

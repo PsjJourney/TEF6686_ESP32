@@ -1,4 +1,5 @@
 #include "comms.h"
+#include "station_lookup.h"
 #include "constants.h"
 #include "cw.h"
 #include "gui.h"
@@ -139,6 +140,11 @@ void handleRemoteStatus() {
   json += ",\"antenna\":" + String(_webAntenna);
   json += ",\"memorypos\":" + String(memorypos);
   json += ",\"local_name\":\"" + jsonEscape(String(CurrentPresetName()), PRESET_NAME_BYTES) + "\"";
+  json += ",\"station_region\":\"" + jsonEscape(String(StationRegion()), STATION_REGION_BYTES) + "\"";
+  json += ",\"station_region_ready\":" + String(StationRegionReady() ? "true" : "false");
+  const StationMatch candidate = CurrentCatalogStation();
+  json += ",\"catalog_name\":\"" + jsonEscape(String(candidate.name), strlen(candidate.name)) + "\"";
+  json += ",\"catalog_ambiguous\":" + String(candidate.ambiguous ? "true" : "false");
   json += ",\"tunemode\":" + String(tunemode);
   // SSB, CW, RTTY, PSK31 and SAM state (all settings of the firmware's bandwidth selector)
   json += ",\"demod\":" + String(demod);

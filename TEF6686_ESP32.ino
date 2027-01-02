@@ -5,6 +5,7 @@
 #include <EEPROM.h>
 #include "src/settings_storage.h"
 #include "src/preset_storage.h"
+#include "src/station_lookup.h"
 #include <Wire.h>
 #include <math.h>
 #include <ESP32Time.h>              // https://github.com/fbiego/ESP32Time
@@ -880,6 +881,7 @@ void setup() {
 
   SPIFFS.begin(false);  // Never erase the logbook or imported logos on a mount error.
   BeginPresetNames();
+  if (!BeginStationRegion()) Serial.println("[stations] Region unavailable; catalog matching disabled");
 
   RestoreMainSprites();
 
@@ -1826,6 +1828,18 @@ const char* CurrentPresetName() {
     hz = f * 1000u + ((FineActive() || AirFineMode()) ? radio.fine * 10u : 0u);
   }
   return FindPresetName(band, hz, tunemode == TUNE_MEM ? memorypos : -1);
+}
+
+StationMatch CurrentCatalogStation() {
+  if (band != BAND_FM && band != BAND_OIRT) return {"", false};
+  const unsigned int f = band == BAND_FM ? frequency : frequency_OIRT;
+  const uint32_t hz = (f + (band == BAND_FM ? ConverterSet * 100 : 0)) * 10000u + radio.getKHz(f) * 1000u;
+  return MatchStation(hz);
+}
+
+StationLabel CurrentStationLabel() {
+  return ChooseStationLabel(CurrentPresetName(), radio.rds.stationName.c_str(),
+                            radio.rds.hasLongPS && showlongps, CurrentCatalogStation());
 }
 
 void DrawLocalPresetName(const char* name, unsigned long elapsed) {
@@ -6050,6 +6064,7 @@ bool DefaultSettings(bool preserveWiFi) {
   EEPROM.writeUInt(EE_UINT_PRESET_NAMES_VERSION, 0);
   if (!CommitSettings("defaults", true)) return false;
   ResetPresetNamesCache();
+  if (!ResetStationRegion()) Serial.println("[stations] Failed to reset catalog region");
 
   handleCreateNewLogbook();
   return true;

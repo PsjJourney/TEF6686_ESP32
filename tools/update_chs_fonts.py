@@ -29,7 +29,7 @@ def ui_characters():
 
 def station_characters():
     db = json.loads((ROOT / 'data/stations/jiangzhehu.json').read_text())
-    return {ord(c) for r in db['stations'] for c in r['name'] if ord(c) > 32}
+    return {ord(c) for r in db['stations'] for c in r['name'] if ord(c) > 32} | {ord('，')}
 
 
 def read_font(path):

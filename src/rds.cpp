@@ -3,6 +3,7 @@
 #include "Tuner_Interface.h"
 #include "audiocues.h"
 #include "constants.h"
+#include "station_lookup.h"
 #include "rtc_rx8010.h"
 #include "icons.h"
 extern void drawIcon(int x, int y, const uint8_t *mask, int w, int h, int color);
@@ -428,7 +429,7 @@ void readRds() {
                       RDSDropoutColor, RDSDropoutColorSmooth, 16);
           }
 
-          if (!radio.rds.hasLongPS && (advancedRDS || !*CurrentPresetName())) {
+          if (!radio.rds.hasLongPS && (advancedRDS || !*CurrentStationLabel().name)) {
             PSSprite.fillSprite(BackgroundColor);
             PSSprite.setTextColor(RDSDropoutColor, RDSDropoutColorSmooth, false);
             PSSprite.drawString(PSold, 0, 4);
@@ -471,7 +472,7 @@ void readRds() {
                       advancedRDS ? RDSColorSmooth : RDSDropoutColorSmooth, 16);
           }
 
-          if (!radio.rds.hasLongPS && (advancedRDS || !*CurrentPresetName())) {
+          if (!radio.rds.hasLongPS && (advancedRDS || !*CurrentStationLabel().name)) {
             PSSprite.fillSprite(BackgroundColor);
             bool psHasCharError = false;
             for (uint8_t i = 0; i < 8; i++) if (psCharErrorOld[i]) { psHasCharError = true; break; }
@@ -743,20 +744,23 @@ void showPTY() {
 static void drawRTString(TFT_eSprite &spr, const String &text, int x, int y, int color, int smooth);
 
 void showPS() {
-  const char* localName = !advancedRDS && !afscreen && !rdsstatscreen ? CurrentPresetName() : "";
+  const StationLabel label = !advancedRDS && !afscreen && !rdsstatscreen ? CurrentStationLabel() : StationLabel{"", "PS:"};
+  const char* localName = label.name;
   if (!*localName) DrawLocalPresetName(nullptr, 0);
   static String localOld;
+  static const char* labelOld = "";
   static unsigned long localStarted = 0, localFrame = 0;
-  const bool localChanged = localOld != localName;
+  const bool localChanged = localOld != localName || strcmp(labelOld, label.tag);
   if (localChanged) {
     localOld = localName;
+    labelOld = label.tag;
     localStarted = millis();
     PSold = " "; // Restore the broadcast PS when leaving a local name/frequency/view.
   }
   const bool localDraw = *localName && !screenmute && (localChanged || millis() - localFrame >= 40);
   if (!screenmute && !afscreen && !rdsstatscreen && (localChanged || localDraw)) {
     tft.fillRect(2, advancedRDS ? 72 : 185, 32, 32, BackgroundColor);
-    tftPrint(ALEFT, *localName ? "LOC" : "PS:", 3, advancedRDS ? 81 : 193, ActiveColor, ActiveColorSmooth, 16);
+    tftPrint(ALEFT, label.tag, 3, advancedRDS ? 81 : 193, ActiveColor, ActiveColorSmooth, 16);
   }
   bool psCharErrorChanged = false;
   for (uint8_t i = 0; i < 8; i++) {

@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
-from gen_station_catalog import CATALOG, artifacts, validate
+from gen_station_catalog import CATALOG, artifacts, index_header, validate
 from update_chs_fonts import read_font, station_characters
 
 
@@ -35,6 +35,7 @@ class StationCatalogTest(unittest.TestCase):
         db = json.loads(CATALOG.read_text())
         header, csv_text = artifacts(db)
         self.assertEqual((ROOT / 'src/station_catalog_data.h').read_text(), header)
+        self.assertEqual((ROOT / 'src/station_catalog_index.h').read_text(), index_header(db))
         self.assertEqual((CATALOG.parent / 'jiangzhehu.csv').read_bytes(), csv_text.encode())
         packed = bytes(int(x, 16) for x in re.findall(r'0x([0-9a-f]{2})', header))
         self.assertEqual(json.loads(gzip.decompress(packed)), db)

@@ -183,6 +183,7 @@ h2 {
 }
 
 .station-tag { font: 0.65rem var(--font-mono); color: var(--text-dim); letter-spacing: 2px; }
+.station-name.catalog-name { font-family: var(--font-sans); letter-spacing: 0; white-space: pre-line; max-height: 4.5em; overflow-y: auto; overflow-wrap: anywhere; }
 
 .frequency-display {
     display: flex;
@@ -517,6 +518,11 @@ h2 {
 .found-item b { font-size: 0.95rem; }
 .found-item span { color: var(--text-dim); white-space: nowrap; }
 .found-item i { display: block; flex: none; height: 3px; background: var(--accent); }
+.found-item .found-stations { font-family: var(--font-ui, sans-serif); font-size: 0.78rem; white-space: pre-line; overflow-wrap: anywhere; }
+.scan-catalog { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 0.72rem; color: var(--text-dim); }
+.scan-catalog label { display: flex; align-items: center; gap: 6px; }
+.scan-catalog select { width: auto; max-width: 180px; }
+.scan-catalog .btn { padding: 2px 8px; }
 .scope-foot { flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; min-height: 1.2em; font: 0.72rem var(--font-mono); color: var(--text-dim); }
 
 /* ---- Frequency strip: two halves when the display is wide enough ---- */
@@ -722,6 +728,13 @@ h2 {
             </div>
             <p class="scope-note" id="scan-note">&#9888; Sound is muted while scanning (the TEF6686 has one receiver and steps through the band).</p>
             <canvas id="spectrum" role="img" aria-label="Signal level across the band. Click a peak to tune"></canvas>
+            <div class="scan-catalog">
+                <label>台库地区 <select id="scan-region" class="field" disabled><option value="">江浙沪全部</option></select></label>
+                <button type="button" class="btn" id="scan-catalog-load">加载台库</button>
+                <span id="scan-catalog-note" role="status">扫描时匹配中文台名</span>
+                <button type="button" class="btn" id="scan-region-save" hidden>保存到收音机</button>
+                <span id="scan-region-status" role="status" hidden></span>
+            </div>
             <div class="found">
                 <div class="found-head" id="found-head">Signals found on the band are listed here</div>
                 <div class="found-list" id="found-list"></div>
@@ -751,6 +764,13 @@ h2 {
                     <input type="text" inputmode="decimal" id="tune-input" class="field" autocomplete="off" data-ctl>
                     <button class="btn accent" type="submit" data-ctl>TUNE</button>
                 </form>
+                <div class="scan-catalog">
+                    <label>台库地区 <select id="tune-region" class="field" disabled><option value="">江浙沪全部</option></select></label>
+                    <button type="button" class="btn" id="tune-catalog-load">加载台库</button>
+                    <span id="tune-catalog-note" role="status">无台名时自动匹配，仅供参考</span>
+                    <button type="button" class="btn" id="tune-region-save" hidden>保存到收音机</button>
+                    <span id="tune-region-status" role="status" hidden></span>
+                </div>
             </section>
 
             <section class="panel volume tab-tune" aria-labelledby="h-vol">
@@ -1069,6 +1089,10 @@ let volumeDragging=false, lastVolume=0, memoryJson='';
 let volumePreview=null, volumePending=null, volumeSending=false;
 let memorySlots=[], memoryOptions=null, memoryEditing=false, memoryBusy=false, memoryBase=null;
 let stationCatalog=null, catalogPage=0;
+let stationCatalogPromise=null, scanCatalogError=false, catalogAutoAttempted=false;
+let deviceStationRegion=null, deviceStationRegionReady=false, stationRegionDirty=false;
+let stationRegionSaving=false, stationRegionMessage='', stationRegionEpoch=0;
+const scanCatalogIndex=new Map();
 const memorySelected=new Map(), catalogSelected=new Set();
 let batchUncertain=null;
 let sweep=null, view=null, sweepRun=null, sweepStopAsked=false, hoverIndex=null;
@@ -1094,17 +1118,21 @@ function schedulePoll(ms){
     clearTimeout(pollTimer);pollTimer=setTimeout(poll,ms);
 }
 async function poll(){
+    const regionEpoch=stationRegionEpoch;
     try{
         const r=await fetch('/api/status',{cache:'no-store'});
         if(!r.ok)throw 0;
         const data=await r.json();
         status=Object.assign({},status||{},data);
+        if(regionEpoch===stationRegionEpoch&&!stationRegionSaving)syncDeviceStationRegion(data);
         online=true;
         document.body.classList.remove('offline');
         $('connection-status').classList.remove('disconnected');
         $('connection-text').textContent='Connected';
         $('offline-banner').hidden=true;
         render();
+        if(!stationCatalog&&!stationCatalogPromise&&!catalogAutoAttempted&&['FM','OIRT'].includes(status.band)&&
+            !String(status.local_name||'').trim()&&!String(status.ps||'').trim())loadScanCatalog();
     }catch(e){
         online=false;
         document.body.classList.add('offline');
@@ -1128,7 +1156,18 @@ function updateFrequency(data){
         el.innerHTML=[...value].map(c=>`<span class="${/\d/.test(c)?'freq-digit':'freq-separator'}">${c}</span>`).join('');
     }
     $('frequency-unit').textContent=value===DASH?'':(mhz?'MHz':'kHz');
-    $('station-name').textContent=(data.local_name?('本地 · '+data.local_name):(data.ps||data.rt||(data.text_active&&data.text_shown?data.decode_details:'')||DASH));
+    updateStationName(data);
+}
+function updateStationName(data){
+    const el=$('station-name'),local=String(data.local_name||'').trim(),ps=String(data.ps||'').trim();
+    const candidates=local||ps?[]:stationCandidates(data.freq_hz??data.freq_khz*1000,data.band);
+    const names=groupStationNames(candidates);
+    let label=local?'本地 · '+local:ps;
+    if(!label&&names.size)label=names.size===1?'台库候选 · '+names.keys().next().value:
+        `台库候选（${names.size} 种台名）\n`+[...names.keys()].join(' / ');
+    el.textContent=label||String(data.rt||'').trim()||(data.text_active&&data.text_shown?data.decode_details:'')||DASH;
+    el.classList.toggle('catalog-name',names.size>0);
+    el.title=names.size?[...names].map(([name,places])=>name+' · '+[...places].join('、')).join('\n')+'\n本地台库匹配，未实收核验':el.textContent;
 }
 function updateDial(data){
     const r=BAND_RANGES[data.band]||[0,100];
@@ -1475,7 +1514,8 @@ function initTabs(){
 }
 
 // ---- Scope: XDR-GTK-aligned sweep, ATS Mini Pro rendering ----
-const unitText=f=>isMHz()?(f/1000).toFixed(2):String(Math.round(f));
+const scopeMHz=()=>sweep?['FM','OIRT','AIR'].includes(sweep.band):isMHz();
+const scopeUnitText=f=>scopeMHz()?(f/1000).toFixed(2):String(Math.round(f));
 const fullRange=()=>{
     const {from,step,count}=sweep||scanRange();
     return [from,from+(step*(count-1)||1)];
@@ -1492,7 +1532,7 @@ function scanRange(){
     // Shortwave stations sit on a 5 kHz grid; a 100 kHz sweep misses nearly all of them.
     const step=isfm?100:(hi-lo>15000?5:hi-lo>3000?20:5);
     const count=Math.floor((hi-lo)/step)+1;
-    return {start:lo,end:lo+(count-1)*step,step,am:!isfm,count,segments:Math.ceil(count/WEBSCAN_MAX_POINTS)};
+    return {start:lo,end:lo+(count-1)*step,step,am:!isfm,band:status?status.band:'FM',count,segments:Math.ceil(count/WEBSCAN_MAX_POINTS)};
 }
 function updateScope(){
     const sel=$('scan-span'),isfm=isMHz();
@@ -1507,6 +1547,7 @@ function updateScope(){
 }
 function startScan(){
     if(!online||!status||sweepRun)return;
+    if(status.band==='FM'||status.band==='OIRT')loadScanCatalog();
     sweepStopAsked=false;
     $('scan-stop').disabled=false;
     sweepRun=runScan().finally(()=>{sweepRun=null;$('scan-stop').disabled=true});
@@ -1521,7 +1562,7 @@ async function runScan(){
     $('scan-start').disabled=true;
     try{
         do{
-            sweep={from:range.start,step:range.step,count:range.count,rssi:[]};view=null;
+            sweep={from:range.start,step:range.step,count:range.count,band:range.band,rssi:[]};view=null;
             $('scan-info').textContent='Scanning…';
             let failures=0;
             for(let seg=0;seg<range.segments&&!sweepStopAsked;seg++){
@@ -1567,24 +1608,146 @@ function findSignals(levels){
     });
     return found;
 }
+function stationCandidates(freqHz,band){
+    if(!stationCatalog||!['FM','OIRT'].includes(band))return [];
+    const region=$('scan-region').value;
+    return (scanCatalogIndex.get(freqHz)||[]).filter(r=>
+        !region||region===JSON.stringify([r.province])||region===JSON.stringify([r.province,r.city]));
+}
+function scanStationCandidates(freq){
+    return sweep?stationCandidates(Math.round(freq*1000),sweep.band):[];
+}
+function groupStationNames(candidates){
+    const names=new Map();
+    for(const r of candidates){
+        if(!names.has(r.name))names.set(r.name,new Set());
+        names.get(r.name).add(r.province+' '+r.city);
+    }
+    return names;
+}
+function scanStationText(freq){
+    if(!sweep||!['FM','OIRT'].includes(sweep.band))return '';
+    if(!stationCatalog)return scanCatalogError?'台库未加载':'台库加载中…';
+    const candidates=scanStationCandidates(freq);
+    if(!candidates.length)return '当前地区台库无匹配';
+    const names=groupStationNames(candidates);
+    return `台库候选（${names.size} 种台名）\n`+[...names].map(([name,places])=>
+        name+' · '+[...places].join('、')).join('\n');
+}
+function initScanRegions(){
+    const select=$('scan-region');
+    let saved=select.value;
+    try{saved=localStorage.getItem('tef-scan-region')||saved}catch(e){}
+    if(deviceStationRegion!==null&&!stationRegionDirty)saved=deviceStationRegion;
+    select.replaceChildren(new Option('江浙沪全部',''));
+    const provinces=[...new Set(stationCatalog.stations.map(r=>r.province))];
+    for(const province of provinces){
+        const group=document.createElement('optgroup');group.label=province;
+        group.append(new Option(province+'全部',JSON.stringify([province])));
+        const cities=[...new Set(stationCatalog.stations.filter(r=>r.province===province).map(r=>r.city))];
+        cities.sort((a,b)=>a.localeCompare(b,'zh')).forEach(city=>group.append(new Option(city,JSON.stringify([province,city]))));
+        select.append(group);
+    }
+    if([...select.options].some(o=>o.value===saved))select.value=saved;
+    select.disabled=false;
+    const tune=$('tune-region');
+    tune.replaceChildren(...[...select.children].map(node=>node.cloneNode(true)));
+    tune.value=select.value;tune.disabled=false;
+    $('scan-catalog-note').textContent='同频候选，仅供参考，未实收核验';
+    $('scan-catalog-load').hidden=true;
+    $('tune-catalog-note').textContent='无台名时显示台库候选，未实收核验';
+    $('tune-catalog-load').hidden=true;
+    if(status)updateStationName(status);
+    renderDeviceStationRegion();
+}
+function renderDeviceStationRegion(){
+    const available=deviceStationRegion!==null;
+    let regionLabel='江浙沪全部';
+    try{if(deviceStationRegion)regionLabel=JSON.parse(deviceStationRegion).join(' · ')}catch(e){regionLabel='未知地区'}
+    const message=stationRegionMessage||(stationRegionSaving?'正在保存到收音机…':
+        !deviceStationRegionReady?'设备地区存储不可用，请检查设备日志':
+        stationRegionDirty?'网页预览尚未保存 · 机身地区：'+regionLabel:'机身地区：'+regionLabel+' · 断网后仍可显示');
+    for(const prefix of ['tune','scan']){
+        const button=$(prefix+'-region-save'),note=$(prefix+'-region-status');
+        button.hidden=note.hidden=!available;
+        button.disabled=!stationCatalog||!deviceStationRegionReady||!stationRegionDirty||stationRegionSaving;
+        note.textContent=message;
+        $(prefix+'-region').disabled=!stationCatalog||stationRegionSaving;
+    }
+}
+function syncDeviceStationRegion(data){
+    if(typeof data.station_region!=='string')return;
+    deviceStationRegion=data.station_region;
+    deviceStationRegionReady=data.station_region_ready===true;
+    if(deviceStationRegionReady&&stationRegionDirty&&$('scan-region').value===deviceStationRegion){
+        stationRegionDirty=false;stationRegionMessage='';
+    }
+    if(!stationRegionDirty&&stationCatalog){
+        const changed=$('scan-region').value!==deviceStationRegion;
+        $('scan-region').value=$('tune-region').value=deviceStationRegion;
+        if(changed)drawScope();
+    }
+    renderDeviceStationRegion();
+}
+async function saveDeviceStationRegion(){
+    if(stationRegionSaving||!stationRegionDirty||!deviceStationRegionReady)return;
+    const region=$('scan-region').value;
+    stationRegionSaving=true;stationRegionMessage='';stationRegionEpoch++;
+    renderDeviceStationRegion();
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
+    try{
+        const response=await fetch('/api/station-region',{method:'POST',
+            body:new URLSearchParams({region}),signal:controller.signal});
+        const data=await response.json();
+        if(!response.ok||data.ok!==true||data.region!==region)throw new Error(data.error||'地区保存未确认');
+        deviceStationRegion=region;stationRegionDirty=false;
+    }catch(e){stationRegionMessage='保存未确认，请核对机身地区或重试。'+(e.name==='AbortError'?'请求超时':e.message)}
+    finally{
+        clearTimeout(timer);stationRegionEpoch++;stationRegionSaving=false;
+        renderDeviceStationRegion();schedulePoll(0);
+    }
+}
+async function loadScanCatalog(){
+    catalogAutoAttempted=true;
+    for(const id of ['scan-catalog-load','tune-catalog-load'])$(id).disabled=true;
+    $('scan-catalog-note').textContent='正在读取江浙沪台库…';
+    $('tune-catalog-note').textContent='正在读取江浙沪台库…';
+    scanCatalogError=false;
+    try{await loadStationCatalog()}
+    catch(e){
+        scanCatalogError=true;
+        $('scan-catalog-note').textContent='台库读取失败，扫描结果仍可使用';
+        $('tune-catalog-note').textContent='台库读取失败，调谐仍可使用';
+        for(const id of ['scan-catalog-load','tune-catalog-load'])$(id).textContent='重试台库';
+    }finally{
+        for(const id of ['scan-catalog-load','tune-catalog-load'])$(id).disabled=false;
+        drawScope();if(status)updateStationName(status);
+    }
+    if(stationCatalog){
+        $('scan-catalog-note').textContent='同频候选，仅供参考，未实收核验';
+        $('tune-catalog-note').textContent='无台名时显示台库候选，未实收核验';
+    }
+}
 function listSignals(signals,total){
-    const list=$('found-list'),unit=isMHz()?'MHz':'kHz';
+    const list=$('found-list'),unit=scopeMHz()?'MHz':'kHz';
     const tuned=status?status.freq_khz:0;
     while(list.children.length>signals.length)list.lastChild.remove();
     while(list.children.length<signals.length){
         const item=document.createElement('button');
         item.type='button';item.className='found-item';
-        item.innerHTML='<b></b><span></span><i></i>';list.append(item);
+        item.innerHTML='<b></b><span></span><i></i><span class="found-stations"></span>';list.append(item);
     }
     const top=Math.max(1,...signals.map(i=>sweep.rssi[i]));
     signals.forEach((i,n)=>{
         const item=list.children[n],freq=sweep.from+i*sweep.step;
-        const [name,level,bar]=item.children;
+        const [name,level,bar,stations]=item.children;
         item.dataset.freq=freq;
         item.setAttribute('aria-current',String(freq===tuned));
-        name.textContent=`${unitText(freq)} ${unit}`;
+        name.textContent=`${scopeUnitText(freq)} ${unit}`;
         level.textContent=`${sweep.rssi[i].toFixed(1)} dBµV`;
         bar.style.width=`${Math.max(0,sweep.rssi[i])/top*100}%`;
+        stations.textContent=scanStationText(freq);
+        stations.hidden=!stations.textContent;
     });
     $('found-head').textContent=!sweep?'Signals found on the band are listed here':
         signals.length<total?`Signals in view: ${signals.length} of ${total}`:
@@ -1620,7 +1783,7 @@ function drawScope(){
         const tx=Math.round(t/ticks*(width-1))+0.5;
         ctx.moveTo(tx,0);ctx.lineTo(tx,base);
         ctx.textAlign=t===0?'left':t===ticks?'right':'center';
-        ctx.fillText(unitText(lo+span*t/ticks),tx,height-3);
+        ctx.fillText(scopeUnitText(lo+span*t/ticks),tx,height-3);
     }
     ctx.stroke();
     if(levels.length){
@@ -1644,7 +1807,7 @@ function drawScope(){
     [...shown].sort((a,b)=>levels[b]-levels[a]).forEach(i=>{
         const px=x(i),py=y(levels[i])-2;
         ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(px-4,py-5);ctx.lineTo(px+4,py-5);ctx.fill();
-        const label=unitText(from+i*step),half=ctx.measureText(label).width/2+3;
+        const label=scopeUnitText(from+i*step),half=ctx.measureText(label).width/2+3;
         const tx=Math.max(half,Math.min(width-half,px));
         const box=[tx-half,tx+half,Math.max(9,py-7)];
         if(taken.some(t=>box[0]<t[1]&&box[1]>t[0]&&Math.abs(box[2]-t[2])<11))return;
@@ -1654,7 +1817,7 @@ function drawScope(){
     const hovered=sweep&&hoverIndex!==null&&hoverIndex<levels.length;
     if(hovered)ctx.fillRect(x(hoverIndex),0,1,base);
     $('scan-cursor').textContent=hovered
-        ?`${unitText(from+hoverIndex*step)} ${isMHz()?'MHz':'kHz'} · ${levels[hoverIndex].toFixed(1)} dBµV`:'';
+        ?`${scopeUnitText(from+hoverIndex*step)} ${scopeMHz()?'MHz':'kHz'} · ${levels[hoverIndex].toFixed(1)} dBµV`:'';
     $('zoom-in').disabled=!sweep||span<=step*ZOOM_MIN_STEPS;
     $('zoom-out').disabled=$('zoom-all').disabled=!view;
     listSignals(shown,all.length);
@@ -1682,6 +1845,16 @@ async function tuneFromScope(freq){
     cmd('T'+Math.round(freq));
 }
 function initScope(){
+    for(const id of ['scan-region-save','tune-region-save'])$(id).addEventListener('click',saveDeviceStationRegion);
+    for(const id of ['scan-catalog-load','tune-catalog-load'])$(id).addEventListener('click',loadScanCatalog);
+    for(const id of ['scan-region','tune-region'])$(id).addEventListener('change',()=>{
+        const region=$(id).value;
+        $('scan-region').value=$('tune-region').value=region;
+        stationRegionDirty=deviceStationRegion!==null&&region!==deviceStationRegion;
+        stationRegionMessage='';renderDeviceStationRegion();
+        try{localStorage.setItem('tef-scan-region',region)}catch(e){}
+        drawScope();if(status)updateStationName(status);
+    });
     $('scan-start').addEventListener('click',startScan);
     $('scan-stop').addEventListener('click',stopScan);
     $('zoom-in').addEventListener('click',()=>zoomButton(0.5));
@@ -2023,6 +2196,30 @@ async function reviewBatch(){
 }
 
 // The catalog is an offline reference, separate from the receiver's 99 writable slots.
+async function loadStationCatalog(){
+    if(stationCatalog)return stationCatalog;
+    if(!stationCatalogPromise)stationCatalogPromise=(async()=>{
+        const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
+        try{
+            const r=await fetch('/api/station-catalog',{cache:'no-cache',signal:controller.signal});
+            if(!r.ok)throw new Error('无法读取内置台库：HTTP '+r.status);
+            const data=await r.json();
+            if(data.schema_version!==1||!Array.isArray(data.stations)||!Array.isArray(data.sources)||
+                !data.stations.every(s=>Number.isInteger(s.freq_hz)&&['band','name','province','city','district'].every(k=>typeof s[k]==='string')))
+                throw new Error('台库格式不受支持');
+            stationCatalog=data;
+            scanCatalogIndex.clear();
+            for(const s of data.stations){
+                if(s.band!=='FM')continue;
+                if(!scanCatalogIndex.has(s.freq_hz))scanCatalogIndex.set(s.freq_hz,[]);
+                scanCatalogIndex.get(s.freq_hz).push(s);
+            }
+            catalogCities();initScanRegions();drawScope();
+            return data;
+        }finally{clearTimeout(timer)}
+    })();
+    try{return await stationCatalogPromise}finally{stationCatalogPromise=null}
+}
 function catalogStatus(r){return r.status==='official_list'?'官方名录，更新日期未标，未实收核验':'参考资料，待核验'}
 function catalogMatches(){
     const province=$('catalog-province').value,city=$('catalog-city').value,q=$('catalog-search').value.trim().toLowerCase();
@@ -2070,13 +2267,7 @@ async function openCatalog(){
     if(memoryBusy||$('catalog-dialog').open)return;
     $('catalog-open').disabled=true;
     try{
-        if(!stationCatalog){
-            const r=await fetch('/api/station-catalog',{cache:'no-cache'});
-            if(!r.ok)throw new Error('无法读取内置台库：HTTP '+r.status);
-            const data=await r.json();
-            if(data.schema_version!==1||!Array.isArray(data.stations)||!Array.isArray(data.sources))throw new Error('台库格式不受支持');
-            stationCatalog=data;catalogCities();
-        }
+        await loadStationCatalog();
         $('catalog-notice').textContent=stationCatalog.notice+' 选中记录后可编辑并存入 99 个槽位，不会自动调台。';
         renderCatalog();$('catalog-dialog').showModal();
     }catch(e){toast(e.message||'台库读取失败，请重试','error')}

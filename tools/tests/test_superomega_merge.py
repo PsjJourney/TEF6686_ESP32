@@ -93,6 +93,47 @@ int main() {
 }
 ''')
 
+    def test_full_candidate_list_scrolls_without_slicing_utf8(self):
+        source = (ROOT / 'TEF6686_ESP32.ino').read_text()
+        start = source.index('void DrawLocalPresetName(')
+        draw = source[start:source.index('\nvoid GetData()', start)]
+        run_cpp(r'''
+#include <cassert>
+#include <string>
+#include <vector>
+enum { FONT16_CHS, FONT28_CHS, FONT28, LANGUAGE_CHS };
+int language = 0, BackgroundColor = 0, PrimaryColor = 1, PrimaryColorSmooth = 1;
+struct Sprite {
+  struct Draw { std::string text; int x; };
+  std::vector<Draw> drawn;
+  int width = 480, font = FONT28;
+  void loadFont(int f) { font = f; }
+  void fillSprite(int) { drawn.clear(); }
+  void setTextColor(int, int, bool) {}
+  int textWidth(const char*) { assert(font == FONT16_CHS); return width; }
+  void drawString(const char* s, int x, int y) {
+    assert(font == FONT16_CHS && y == 7);
+    drawn.push_back({s, x});
+  }
+} PSSprite;
+''' + draw + r'''
+int main() {
+  const char* names = "南京六合综合广播，扬州交通广播，湖州经济广播，绍兴音乐广播，邳州综合广播";
+  assert(std::string(names).size() > 64);
+  DrawLocalPresetName(names, 0);
+  assert(PSSprite.drawn.size() == 1 && PSSprite.drawn[0].x == 0);
+  assert(PSSprite.drawn[0].text == names && PSSprite.font == FONT28);
+  DrawLocalPresetName(names, 1840);
+  assert(PSSprite.drawn.size() == 2 && PSSprite.drawn[0].x < 0 && PSSprite.drawn[1].x > 0);
+  for (const auto& d : PSSprite.drawn) assert(d.text == names);
+  DrawLocalPresetName(names, 1800 + (480 + 24) * 40);
+  assert(PSSprite.drawn.size() == 1 && PSSprite.drawn[0].x == 0);
+  PSSprite.width = 120;
+  DrawLocalPresetName("短台名", 10000);
+  assert(PSSprite.drawn.size() == 1 && PSSprite.drawn[0].x == 0 && PSSprite.drawn[0].text == "短台名");
+}
+''')
+
     def test_partial_lines_overflow_and_web_priority(self):
         source = (ROOT / 'src/comms.cpp').read_text()
         kernel = source[source.index('static bool fromNetwork ='):source.index('  if (XDRGTKdata) {')]

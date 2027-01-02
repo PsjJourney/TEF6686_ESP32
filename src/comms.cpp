@@ -1417,6 +1417,7 @@ static void wifiStartServices() {
     webserver.on("/api/presets", HTTP_POST, handleRemotePresetSave);
     webserver.on("/api/preset-options", HTTP_GET, handleRemotePresetOptions);
     webserver.on("/api/station-catalog", HTTP_GET, handleStationCatalog);
+    webserver.on("/api/station-region", HTTP_POST, handleStationRegion);
     webserver.on("/api/cmd", HTTP_POST, handleRemoteCmd);
     webserver.on("/api/scan", HTTP_ANY, handleRemoteScan);
     webserver.on("/memory", HTTP_GET, handleRemoteMemoryPage);
